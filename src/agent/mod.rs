@@ -5,6 +5,7 @@ pub mod dispatcher;
 pub mod lesson;
 pub mod loop_;
 pub mod memory_loader;
+mod observation;
 pub mod prompt;
 pub mod task_store;
 

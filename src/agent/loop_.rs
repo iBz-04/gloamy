@@ -3279,6 +3279,7 @@ pub(crate) async fn run_tool_call_loop(
         .is_some_and(|extension| history_contains_artifact_extension(history, extension));
 
     for iteration in 0..max_iterations {
+        crate::agent::observation::mask_old_results(history);
         if cancellation_token
             .as_ref()
             .is_some_and(CancellationToken::is_cancelled)
@@ -4166,12 +4167,12 @@ pub(crate) async fn run_tool_call_loop(
                         output: outcome.output.clone(),
                     });
                 }
-                individual_results.push((tool_call_id, outcome.output.clone()));
+                let bounded_output = crate::agent::observation::bound_output(&outcome.output);
                 let _ = writeln!(
                     tool_results,
-                    "<tool_result name=\"{}\">\n{}\n</tool_result>",
-                    tool_name, outcome.output
+                    "<tool_result name=\"{tool_name}\">\n{bounded_output}\n</tool_result>"
                 );
+                individual_results.push((tool_call_id, bounded_output));
             }
         }
         if let (Some(ctx), Some(sink)) = (lesson_persist, tool_outcomes_sink.as_mut()) {
