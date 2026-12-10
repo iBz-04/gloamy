@@ -76,6 +76,8 @@ High-level repository map:
 - Explicit config and CLI contracts
 - Swappable providers, channels, memory backends, and tools
 - Deterministic, Rust-first deployment model
+- Long runs stay inside small context windows: a tool result is capped at 6,000 characters (head and tail kept), older results are shortened in batches of ten, and compaction writes a handoff note with the goal, constraints, finished and open steps
+- A tool that fails the same way three times in one turn triggers a "change approach or report the blocker" note
 
 ## Optional Robot
 
