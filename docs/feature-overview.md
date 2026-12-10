@@ -26,7 +26,7 @@ Gloamy supports multiple model providers and provider styles:
 
 ### Channels
 
-The runtime can stay online and interact through messaging channels such as Telegram, Discord, Slack, Matrix, WhatsApp, iMessage, Email, IRC, and Nostr.
+The runtime can stay online and interact through messaging channels: Telegram and WhatsApp, plus a generic webhook.
 
 Channel setup is stored in config, and the daemon uses that configuration at runtime.
 

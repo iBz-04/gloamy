@@ -242,7 +242,7 @@ For `codex-app-server`, refresh the locally installed Codex model catalog with `
 - `gloamy channel add <type> <json>`
 - `gloamy channel remove <name>`
 
-Runtime in-chat commands (Telegram/Discord while channel server is running):
+Runtime in-chat commands (Telegram while channel server is running):
 
 - `/models`
 - `/models <provider>`

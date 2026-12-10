@@ -66,10 +66,10 @@ If you must compile from source on constrained hosts:
 CARGO_BUILD_JOBS=1 cargo build --release --locked
 ```
 
-1. Reduce heavy features when Matrix is not required:
+1. Leave out the WhatsApp Web client when you do not need it:
 
 ```bash
-cargo build --release --locked --features hardware
+cargo build --release --locked --no-default-features
 ```
 
 1. Cross-compile on a stronger machine and copy the binary to the target host.
@@ -83,7 +83,6 @@ Symptoms:
 
 Why this happens in Gloamy:
 
-- Matrix E2EE stack (`matrix-sdk`, `ruma`, `vodozemac`) is large and expensive to type-check.
 - TLS + crypto native build scripts (`aws-lc-sys`, `ring`) add noticeable compile time.
 - `rusqlite` with bundled SQLite compiles C code locally.
 - Running multiple cargo jobs/worktrees in parallel causes lock contention.
@@ -96,26 +95,6 @@ cargo tree -d
 ```
 
 The timing report is written to `target/cargo-timings/cargo-timing.html`.
-
-Faster local iteration (when Matrix channel is not needed):
-
-```bash
-cargo check
-```
-
-This uses the lean default feature set and can significantly reduce compile time.
-
-To build with Matrix support explicitly enabled:
-
-```bash
-cargo check --features channel-matrix
-```
-
-To build with Matrix + Lark + hardware support:
-
-```bash
-cargo check --features hardware,channel-matrix,channel-lark
-```
 
 Lock-contention mitigation:
 

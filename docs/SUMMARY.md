@@ -36,7 +36,6 @@ Last refreshed: **February 18, 2026**.
 - [sop-tools-reference.md](sop-tools-reference.md)
 - [gateway-api-reference.md](gateway-api-reference.md)
 - [hooks-system.md](hooks-system.md)
-- [nextcloud-talk-setup.md](nextcloud-talk-setup.md)
 - [custom-providers.md](custom-providers.md)
 - [zai-glm-setup.md](zai-glm-setup.md)
 - [langgraph-integration.md](langgraph-integration.md)
@@ -49,7 +48,6 @@ Last refreshed: **February 18, 2026**.
 - [release-process.md](release-process.md)
 - [troubleshooting.md](troubleshooting.md)
 - [network-deployment.md](network-deployment.md)
-- [mattermost-setup.md](mattermost-setup.md)
 
 ### 5) Security Design & Proposals
 

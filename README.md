@@ -46,7 +46,7 @@ Gloamy can:
 Out of the box, the runtime supports:
 
 - local CLI usage
-- channel-based operation through providers such as Telegram, Discord, Slack, Matrix, WhatsApp, iMessage, Email, IRC, Nostr, and others
+- channel-based operation through Telegram, WhatsApp (Cloud API or WhatsApp Web) and a generic webhook
 - OpenAI-compatible and non-OpenAI model providers
 - SQLite, Markdown, Lucid, PostgreSQL, and no-op memory modes
 
@@ -360,7 +360,7 @@ Gloamy supports multiple inbound and outbound channels. Channel setup is stored 
 Typical flow:
 
 1. Run `gloamy onboard --channels-only`
-2. Configure Telegram, Discord, Slack, WhatsApp, or another channel
+2. Configure Telegram, WhatsApp, or the webhook channel
 3. Start `gloamy daemon`
 4. Verify with `gloamy status` and `gloamy channel doctor`
 

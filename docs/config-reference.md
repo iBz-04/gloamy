@@ -540,12 +540,8 @@ Top-level channel options are configured under `channels_config`.
 Examples:
 
 - `[channels_config.telegram]`
-- `[channels_config.discord]`
 - `[channels_config.whatsapp]`
-- `[channels_config.linq]`
-- `[channels_config.nextcloud_talk]`
-- `[channels_config.email]`
-- `[channels_config.nostr]`
+- `[channels_config.webhook]`
 
 Notes:
 
@@ -592,19 +588,6 @@ Notes:
 - `always` synthesizes voice for every channel reply; if synthesis fails, Gloamy falls back to the normal text reply.
 - TTS authentication is resolved from `TTS_API_KEY`, then `config.api_key`, then `OPENAI_API_KEY` or `GROQ_API_KEY`.
 
-### `[channels_config.nostr]`
-
-| Key | Default | Purpose |
-|---|---|---|
-| `private_key` | _required_ | Nostr private key (hex or `nsec1…` bech32); encrypted at rest when `secrets.encrypt = true` |
-| `relays` | see note | List of relay WebSocket URLs; defaults to `relay.damus.io`, `nos.lol`, `relay.primal.net`, `relay.snort.social` |
-| `allowed_pubkeys` | `[]` (deny all) | Sender allowlist (hex or `npub1…`); use `"*"` to allow all senders |
-
-Notes:
-
-- Supports both NIP-04 (legacy encrypted DMs) and NIP-17 (gift-wrapped private messages). Replies mirror the sender's protocol automatically.
-- The `private_key` is a high-value secret; keep `secrets.encrypt = true` (the default) in production.
-
 See detailed channel matrix and allowlist behavior in [channels-reference.md](channels-reference.md).
 
 ### `[channels_config.whatsapp]`
@@ -632,43 +615,8 @@ WhatsApp Web mode (native client):
 
 Notes:
 
-- WhatsApp Web requires build flag `whatsapp-web`.
+- WhatsApp Web uses the `whatsapp-web` build feature, which is on by default.
 - If both Cloud and Web fields are present, Cloud mode wins for backward compatibility.
-
-### `[channels_config.linq]`
-
-Linq Partner V3 API integration for iMessage, RCS, and SMS.
-
-| Key | Required | Purpose |
-|---|---|---|
-| `api_token` | Yes | Linq Partner API bearer token |
-| `from_phone` | Yes | Phone number to send from (E.164 format) |
-| `signing_secret` | Optional | Webhook signing secret for HMAC-SHA256 signature verification |
-| `allowed_senders` | Recommended | Allowed inbound phone numbers (`[]` = deny all, `"*"` = allow all) |
-
-Notes:
-
-- Webhook endpoint is `POST /linq`.
-- `GLOAMY_LINQ_SIGNING_SECRET` overrides `signing_secret` when set.
-- Signatures use `X-Webhook-Signature` and `X-Webhook-Timestamp` headers; stale timestamps (>300s) are rejected.
-- See [channels-reference.md](channels-reference.md) for full config examples.
-
-### `[channels_config.nextcloud_talk]`
-
-Native Nextcloud Talk bot integration (webhook receive + OCS send API).
-
-| Key | Required | Purpose |
-|---|---|---|
-| `base_url` | Yes | Nextcloud base URL (e.g. `https://cloud.example.com`) |
-| `app_token` | Yes | Bot app token used for OCS bearer auth |
-| `webhook_secret` | Optional | Enables webhook signature verification |
-| `allowed_users` | Recommended | Allowed Nextcloud actor IDs (`[]` = deny all, `"*"` = allow all) |
-
-Notes:
-
-- Webhook endpoint is `POST /nextcloud-talk`.
-- `GLOAMY_NEXTCLOUD_TALK_WEBHOOK_SECRET` overrides `webhook_secret` when set.
-- See [nextcloud-talk-setup.md](nextcloud-talk-setup.md) for setup and troubleshooting.
 
 ## `[hardware]`
 
@@ -760,8 +708,6 @@ Gloamy recognizes several environment variables for runtime configuration. Prece
 
 | Variable | Purpose | Config Section |
 |----------|---------|----------------|
-| `GLOAMY_LINQ_SIGNING_SECRET` | Override Linq webhook signing secret | `[channels_config.linq]` |
-| `GLOAMY_NEXTCLOUD_TALK_WEBHOOK_SECRET` | Override Nextcloud Talk webhook secret | `[channels_config.nextcloud_talk]` |
 
 ### Provider API Keys
 

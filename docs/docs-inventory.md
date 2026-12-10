@@ -40,7 +40,6 @@ Last reviewed: **March 2, 2026**.
 | `docs/commands-reference.md` | Current Reference | users/operators |
 | `docs/providers-reference.md` | Current Reference | users/operators |
 | `docs/channels-reference.md` | Current Reference | users/operators |
-| `docs/nextcloud-talk-setup.md` | Current Guide | operators |
 | `docs/config-reference.md` | Current Reference | operators |
 | `docs/custom-providers.md` | Current Integration Guide | integration developers |
 | `docs/zai-glm-setup.md` | Current Provider Setup Guide | users/operators |
@@ -48,7 +47,6 @@ Last reviewed: **March 2, 2026**.
 | `docs/operations-runbook.md` | Current Guide | operators |
 | `docs/troubleshooting.md` | Current Guide | users/operators |
 | `docs/network-deployment.md` | Current Guide | operators |
-| `docs/mattermost-setup.md` | Current Guide | operators |
 | `docs/adding-boards-and-tools.md` | Current Guide | hardware builders |
 | `docs/arduino-uno-q-setup.md` | Current Guide | hardware builders |
 | `docs/nucleo-setup.md` | Current Guide | hardware builders |
