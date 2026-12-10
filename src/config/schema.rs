@@ -1399,26 +1399,6 @@ impl Default for BrowserConfig {
     }
 }
 
-/// Strictness level for the perception preflight gate that guards `mac_automation click_at`.
-///
-/// - `widget_and_ocr` (default): requires `perception_capture` with both `include_widget_tree=true`
-///   and `include_ocr=true` to complete successfully before any `click_at`.
-/// - `widget_only`: requires only `include_widget_tree=true`. Sufficient for most GUI navigation
-///   tasks where the accessibility tree provides enough coordinate context.
-/// - `none`: disables the preflight gate entirely. The agent decides when to call
-///   `perception_capture`. Simplest, but removes the safety guardrail.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum ClickAtPreflightMode {
-    /// Require widget tree + OCR before click_at (original strict behavior).
-    #[default]
-    WidgetAndOcr,
-    /// Require widget tree only before click_at.
-    WidgetOnly,
-    /// No preflight gate; agent decides when to observe.
-    None,
-}
-
 /// How GUI approvals should be enforced for browser and desktop actions.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1446,13 +1426,6 @@ pub struct GuiVerificationConfig {
     /// Reversibility class that should trigger approval.
     #[serde(default = "default_gui_approval_threshold")]
     pub approval_threshold: GuiApprovalThreshold,
-    /// Timeout for native GUI approval prompts. `0` blocks indefinitely when supported.
-    #[serde(default = "default_gui_approval_timeout_secs")]
-    pub approval_timeout_secs: u64,
-    /// How strict the perception preflight gate is before `mac_automation click_at`.
-    /// Default: `widget_and_ocr` (original behavior).
-    #[serde(default)]
-    pub click_at_preflight: ClickAtPreflightMode,
 }
 
 fn default_gui_approval_gate() -> GuiApprovalGate {
@@ -1463,52 +1436,12 @@ fn default_gui_approval_threshold() -> GuiApprovalThreshold {
     GuiApprovalThreshold::Irreversible
 }
 
-fn default_gui_approval_timeout_secs() -> u64 {
-    120
-}
-
 impl Default for GuiVerificationConfig {
     fn default() -> Self {
         Self {
             approval_gate: default_gui_approval_gate(),
             approval_threshold: default_gui_approval_threshold(),
-            approval_timeout_secs: default_gui_approval_timeout_secs(),
-            click_at_preflight: ClickAtPreflightMode::default(),
         }
-    }
-}
-
-impl GuiVerificationConfig {
-    /// Adjust this config to match what the host can actually enforce.
-    ///
-    /// The `widget_and_ocr` preflight mode requires the `tesseract` binary to
-    /// extract OCR text. If tesseract is absent, the preflight gate becomes
-    /// unsatisfiable and every `mac_automation click_at` gets denied forever
-    /// — a silent deadlock seen by users as "the agent refuses to click".
-    ///
-    /// When `ocr_available` is `false` and the mode is `widget_and_ocr`, this
-    /// method downgrades it to `widget_only` and returns an actionable
-    /// warning string for the caller to log. Other modes are left untouched:
-    /// `widget_only` does not depend on OCR, and `none` is explicitly opt-out.
-    ///
-    /// Returns `None` when no change was needed.
-    #[must_use = "the returned warning should be surfaced to the operator"]
-    pub fn normalize_for_runtime(&mut self, ocr_available: bool) -> Option<String> {
-        if ocr_available {
-            return None;
-        }
-        if self.click_at_preflight != ClickAtPreflightMode::WidgetAndOcr {
-            return None;
-        }
-        self.click_at_preflight = ClickAtPreflightMode::WidgetOnly;
-        Some(
-            "gui_verification.click_at_preflight downgraded from widget_and_ocr to widget_only \
-             because the `tesseract` binary is not installed. Without OCR the preflight gate \
-             would deny every mac_automation click_at indefinitely. Install tesseract (e.g. \
-             `brew install tesseract`) to restore the stricter default, or set \
-             gui_verification.click_at_preflight explicitly in your config to silence this."
-                .to_string(),
-        )
     }
 }
 
@@ -5941,49 +5874,6 @@ default_temperature = 0.7
             config.approval_threshold,
             GuiApprovalThreshold::Irreversible
         );
-        assert_eq!(config.approval_timeout_secs, 120);
-    }
-
-    #[test]
-    async fn normalize_for_runtime_downgrades_when_ocr_missing() {
-        let mut cfg = GuiVerificationConfig::default();
-        assert_eq!(cfg.click_at_preflight, ClickAtPreflightMode::WidgetAndOcr);
-
-        let warning = cfg.normalize_for_runtime(false);
-        assert_eq!(cfg.click_at_preflight, ClickAtPreflightMode::WidgetOnly);
-        let warning = warning.expect("expected an operator warning");
-        assert!(warning.contains("tesseract"));
-        assert!(warning.contains("widget_and_ocr"));
-        assert!(warning.contains("widget_only"));
-    }
-
-    #[test]
-    async fn normalize_for_runtime_noop_when_ocr_available() {
-        let mut cfg = GuiVerificationConfig::default();
-        assert!(cfg.normalize_for_runtime(true).is_none());
-        assert_eq!(cfg.click_at_preflight, ClickAtPreflightMode::WidgetAndOcr);
-    }
-
-    #[test]
-    async fn normalize_for_runtime_leaves_explicit_modes_alone() {
-        // widget_only and none are intentional operator choices; missing OCR
-        // should not alter them.
-        let mut widget_only = GuiVerificationConfig {
-            click_at_preflight: ClickAtPreflightMode::WidgetOnly,
-            ..GuiVerificationConfig::default()
-        };
-        assert!(widget_only.normalize_for_runtime(false).is_none());
-        assert_eq!(
-            widget_only.click_at_preflight,
-            ClickAtPreflightMode::WidgetOnly
-        );
-
-        let mut none_mode = GuiVerificationConfig {
-            click_at_preflight: ClickAtPreflightMode::None,
-            ..GuiVerificationConfig::default()
-        };
-        assert!(none_mode.normalize_for_runtime(false).is_none());
-        assert_eq!(none_mode.click_at_preflight, ClickAtPreflightMode::None);
     }
 
     #[test]
@@ -5991,7 +5881,6 @@ default_temperature = 0.7
         let toml_str = r#"
 approval_gate = "always"
 approval_threshold = "partially_reversible"
-approval_timeout_secs = 45
 "#;
         let parsed: GuiVerificationConfig = toml::from_str(toml_str).unwrap();
         assert_eq!(parsed.approval_gate, GuiApprovalGate::Always);
@@ -5999,7 +5888,6 @@ approval_timeout_secs = 45
             parsed.approval_threshold,
             GuiApprovalThreshold::PartiallyReversible
         );
-        assert_eq!(parsed.approval_timeout_secs, 45);
     }
 
     #[test]

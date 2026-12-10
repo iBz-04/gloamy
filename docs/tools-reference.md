@@ -10,7 +10,7 @@ Last verified: **April 8, 2026**.
 |----------|-------|
 | **Core** | `shell`, `file_read`, `file_write`, `file_edit`, `glob_search` |
 | **Memory** | `memory_store`, `memory_recall`, `memory_forget` |
-| **Browser** | `browser_open`, `browser`, `perception_capture`, `screenshot`, `web_fetch` |
+| **Browser** | `browser_open`, `browser`, `web_fetch` |
 | **Integration** | `composio`, `one`, `web_search_tool`, `pushover`, `http_request` |
 | **SOP** | `sop_list`, `sop_execute`, `sop_status`, `sop_advance`, `sop_approve` |
 | **System** | `cron_add`, `cron_list`, `cron_remove`, `schedule`, `delegate` |
@@ -185,29 +185,6 @@ The browser tool supports expectation-based verification after actions:
 
 - `required: true` (default): Failed expectation fails the tool call
 - `required: false`: Failed expectation marks result as `ambiguous`, not failed
-
----
-
-## macOS Automation Tool
-
-Tool name: `mac_automation` (macOS only)
-
-Native macOS GUI automation with verification.
-
-### Requirements
-
-- macOS platform
-- Accessibility permissions enabled
-- Successful `perception_capture` preflight before `click_at`
-
-### GUI Verification
-
-Same expectation templates as browser tool, plus macOS-specific:
-
-| Template | Purpose | Required Params |
-|----------|---------|-----------------|
-| `element_exists` | UI element exists | `identifier` or `label` |
-| `element_enabled` | UI element is enabled | `identifier` |
 
 ---
 

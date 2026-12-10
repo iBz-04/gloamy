@@ -99,7 +99,7 @@ mod tests {
             output: String::new(),
             error: Some("Missing 'action' parameter".into()),
         };
-        hook.on_after_tool_call("mac_automation", &result, Duration::from_millis(0))
+        hook.on_after_tool_call("shell", &result, Duration::from_millis(0))
             .await;
         let entries = hook.entries();
         assert_eq!(entries.len(), 1);
@@ -112,13 +112,13 @@ mod tests {
         let hook = CommandLoggerHook::new();
         let result = ToolResult {
             success: false,
-            output: "osascript exited with status 1".into(),
+            output: "command exited with status 1".into(),
             error: None,
         };
-        hook.on_after_tool_call("mac_automation", &result, Duration::from_millis(107))
+        hook.on_after_tool_call("shell", &result, Duration::from_millis(107))
             .await;
         let entries = hook.entries();
         assert_eq!(entries.len(), 1);
-        assert!(entries[0].contains("reason=osascript exited with status 1"));
+        assert!(entries[0].contains("reason=command exited with status 1"));
     }
 }

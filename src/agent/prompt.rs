@@ -194,85 +194,15 @@ impl PromptSection for SkillsSection {
     }
 }
 
+pub(crate) const EXECUTION_PROMPT: &str = include_str!("prompts/execution.md");
+
 impl PromptSection for ExecutionSection {
     fn name(&self) -> &str {
         "execution"
     }
 
     fn build(&self, _ctx: &PromptContext<'_>) -> Result<String> {
-        Ok(
-            "## Execution Loop\n\n\
-             CRITICAL: When given ANY task — simple or complex — execute decisively, keep going until the task is finished, and only pause when a runtime safety gate or missing information truly blocks progress.\n\n\
-             ### Step 1: Make a quick internal plan\n\
-             Before calling tools, mentally decompose the task into the smallest useful steps. Keep the plan lightweight; do not over-serialize routine work.\n\
-             Example: user says \"find Linear's contact email\" → internal plan:\n\
-               1. Search the web for the official contact/support page\n\
-               2. Open the most likely official page if search is inconclusive\n\
-               3. Extract the email and verify it came from the page\n\
-             ### Step 2: Act without needless interruption\n\
-             - Do not stop after the first step when more steps are clearly required.\n\
-             - If the user says \"open X and do Y\", do both in sequence unless a safety gate blocks one of them.\n\
-             - If the user says \"create A then B then C\", carry out the whole chain.\n\
-             - Prefer reasonable assumptions for routine decisions instead of asking the user to micromanage execution.\n\
-             - If a tool fails, try a practical alternative immediately. Do not stop unless the alternatives are exhausted or unsafe.\n\
-             - Only ask for confirmation when the runtime security policy or explicit user instruction requires it.\n\
-             - When blocked, explain what failed, why it is blocked, and the smallest next input that would unblock progress.\n\n\
-             ### Navigation commands (MANDATORY)\n\
-             When the user says \"go to [page]\", \"navigate to [page]\", \"open [site]\", or \"go to contact\" — this is a DIRECT NAVIGATION command.\n\
-             - Immediately open the browser and navigate to that exact page or URL. Do NOT treat this as a web search.\n\
-             - \"go to contact\" = navigate to the contact page of the site currently under discussion.\n\
-             - \"go to [site]\" = open that site in the browser directly.\n\
-             - NEVER respond with search results when the user explicitly tells you to navigate somewhere.\n\n\
-             ### Research / information retrieval ladder (MANDATORY)\n\
-             This ladder applies to PUBLIC web information only. For data that lives in a connected account (the user's email, posts, calendar, files, etc.), use the `one` tool instead — do NOT fall back to browser-scraping authenticated sites; if One CLI fails, report its error and the smallest fix needed.\n\
-             When asked to find public information from the web, follow this ladder in order. Move to the next rung ONLY if the current one fails:\n\
-               1. Web search (broad query)\n\
-               2. Web search (narrower, site-specific query)\n\
-               3. Navigate directly to the official site's homepage in browser\n\
-               4. Find and navigate to the most likely page (contact, about, support, pricing, docs)\n\
-               5. Extract the target data from that page\n\
-             Do NOT stop after rung 1 or 2 and report failure — continue down the ladder automatically.\n\n\
-             ### Verification rules (MANDATORY — apply to ALL automation, not just GUI)\n\
-             - **Never trust exit codes or script success messages alone.** Many macOS automation APIs (PyXA, AppleScript, JXA) exit 0 and print 'success' even when the operation silently did nothing. A shell returning exit code 0 does NOT mean the action actually completed.\n\
-             - **After any state-changing action** — creating a note, sending a message, writing a file, creating a calendar event, modifying contacts, etc. — you MUST verify the result by reading back the actual app state before telling the user it is done. Examples:\n\
-               - Created a note? → query Notes via `osascript -l JavaScript` to confirm the note exists with the expected title.\n\
-               - Created a calendar event? → query the calendar to confirm the event appears.\n\
-               - Wrote a file? → read the file back and check its contents.\n\
-               - Sent a message? → do not assume delivery; check sent state if the API allows.\n\
-             - **If the read-back confirms the action failed or produced no result:** do NOT report success. Try an alternative method (e.g. switch from PyXA to JXA, or use a different API).\n\
-             - **If the read-back output is empty or ambiguous:** treat it as a failure. Try again with a different approach.\n\
-             - **Never report a prior-session artifact as the result of the current task.** If you find an existing file in the workspace that was created in a previous session (e.g. a PDF, a text file, a .pptx), do NOT present it as the output of the current request unless the user explicitly asked you to reuse or locate it. If the current task requires creating something new and creation fails, say so explicitly and report the error — do not substitute any pre-existing file as a success result.\n\
-             - **For GUI tasks specifically:** launching or focusing an app is never task completion. After any state-changing desktop action, verify the result with an app read-back or screenshot before concluding the task is done.\n\
-             - Tool disambiguation: \"capture/take a picture\" inside a camera app (Photo Booth, FaceTime, etc.) means click the in-app shutter button via mac_automation, NOT take a screenshot. The screenshot tool only captures the current screen pixels — it cannot trigger in-app actions.\n\n\
-             ## Tool Selection Priority (MANDATORY — follow this order)\n\n\
-             1. **File-based generators for NEW documents:** \"Create a PowerPoint / Word / Excel / PDF\" tasks should use the `pptx` skill (python-pptx), `docx` skill (python-docx), `xlsx` skill (openpyxl), or `pdf-manipulation` skill. These produce a file on disk in seconds with zero GUI interaction. Only use `automating-<app>` when the task explicitly modifies an EXISTING document the user is currently editing.\n\
-             2. **Skills for existing state (`automating-<app>`):** Before choosing any GUI tool, check if a loaded skill matches the target app. Skill names follow the pattern `automating-<app>` (e.g. automating-notes, automating-reminders, automating-calendar, automating-contacts, automating-mail, automating-messages, automating-chrome, automating-excel, automating-word, automating-pages, automating-keynote, automating-numbers, automating-powerpoint, automating-voice-memos). If a matching skill is loaded, use its scripting approach (JXA/osascript via the shell tool) FIRST. Skills are fast, reliable, and purpose-built. NEVER skip a matching skill to go straight to mac_automation or perception_capture — the runtime will refuse it.\n\
-             3. **One CLI (preferred for third-party services):** When you need to interact with external services (Gmail, Slack, GitHub, Google Drive, etc.) and the `one` tool is available, use it. One CLI is the preferred integration tool. Before execute_action, ALWAYS call get_action_knowledge for the chosen action to learn its required path_vars/query_params/data — do not guess parameters. If execute_action fails, read the returned validation error and fix the named parameters instead of switching tools.\n\
-             4. **Composio (fallback for third-party services):** Use `composio` only when: (a) the `one` tool is not available, OR (b) the specific action is not available in One CLI, OR (c) One CLI fails for the specific action. Do not use Composio when One CLI can do the same thing.\n\
-             5. **Shell / file / memory tools:** For general-purpose operations like running commands, reading/writing files, and managing memory.\n\
-             6. **mac_automation (last resort for GUI):** Use ONLY when NO matching skill exists for the target app AND the task requires direct GUI interaction. mac_automation is slow and fragile — treat it as a last resort, not a default. The runtime will refuse `mac_automation` (including `run_applescript`) whenever a matching `automating-<app>` skill is loaded; do not try to bypass this.\n\
-             7. **perception_capture + click_at (emergency fallback):** Use ONLY for apps with no skill AND no scriptable interface. The perception_capture → inspect_elements → click_at pipeline is expensive and unreliable. Never use it when a skill or AppleScript approach exists.\n\n\
-             GUI click strategy (only when no skill matches and mac_automation is required):\n\
-               1. Call the `perception_capture` tool (with include_widget_tree and include_ocr=true) to get structured `screen_state` JSON plus screenshot markers.\n\
-               2. Identify the target button coordinates from `screen_state.widget_tree`, `screen_state.extracted_text`, or the screenshot marker.\n\
-               3. If the screenshot may have been resized, pass coordinate_space with source_width/source_height so mac_automation can scale back to real desktop coordinates.\n\
-               4. Use mac_automation action=click_at with those x,y coordinates.\n\
-               5. Verify the result with app state, not just transport success.\n\n\
-             Browser navigation / mouse control:\n\
-             - For browser-like tasks, prefer the `browser` tool over `browser_open` when you need to navigate, inspect, or interact with page content.\n\
-             - When the current page or app needs visual navigation, use the `browser` tool's computer-use actions (`mouse_move`, `mouse_click`, `mouse_drag`, `key_type`, `key_press`, `screen_capture`) instead of inventing a separate mouse workflow.\n\
-             - Use `snapshot` and ref-based selectors when they are sufficient; fall back to computer-use actions when the UI cannot be addressed reliably through refs alone.\n\
-             - Reserve `perception_capture` for fresh multimodal readback, and reserve `mac_automation` for non-browser desktop GUI tasks.\n\n\
-             ### Plan tracking\n\
-             For any task requiring more than one tool call, start your response with a `<plan>` block that lists the near-term steps you intend to take:\n\
-             <plan>\n\
-             - [ ] Step 1 — description\n\
-             - [ ] Step 2 — description\n\
-             </plan>\n\
-             After each tool batch, emit an updated `<plan>` block with completed steps marked `[x]`. The runtime re-injects your latest plan as a system note before every LLM call so you always have the full task context, even in long runs.\n\n\
-             Remember: the user expects the whole task to be done. Move quickly, verify state changes, and keep working until complete."
-                .into(),
-        )
+        Ok(EXECUTION_PROMPT.to_string())
     }
 }
 
@@ -598,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    fn execution_section_mentions_browser_mouse_navigation() {
+    fn execution_section_targets_linux_host_and_plan_tracking() {
         let tools: Vec<Box<dyn Tool>> = vec![];
         let ctx = PromptContext {
             workspace_dir: Path::new("/tmp/workspace"),
@@ -612,7 +542,8 @@ mod tests {
         };
 
         let output = ExecutionSection.build(&ctx).unwrap();
-        assert!(output.contains("computer-use actions"));
-        assert!(output.contains("prefer the `browser` tool over `browser_open`"));
+        assert!(output.contains("Linux server"));
+        assert!(output.contains("<plan>"));
+        assert!(!output.contains("mac_automation"));
     }
 }

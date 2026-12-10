@@ -1,20 +1,14 @@
 use super::traits::{Tool, ToolResult};
-use crate::agent::host::HostAgent;
 use crate::agent::loop_::run_tool_call_loop;
-use crate::agent::worker::AppWorker;
 use crate::approval::ApprovalManager;
 use crate::config::DelegateAgentConfig;
-use crate::memory::episode::EpisodeManager;
-use crate::memory::{Memory, NoneMemory};
 use crate::observability::runtime_trace;
 use crate::observability::traits::{Observer, ObserverEvent, ObserverMetric};
-use crate::perception::traits::{PerceptionProvider, ScreenState};
 use crate::providers::{self, Provider};
 use crate::security::policy::ToolOperation;
 use crate::security::SecurityPolicy;
 use async_trait::async_trait;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,12 +18,6 @@ use uuid::Uuid;
 const DELEGATE_TIMEOUT_SECS: u64 = 600;
 /// Default timeout for agentic sub-agent runs.
 const DELEGATE_AGENTIC_TIMEOUT_SECS: u64 = 3600;
-
-fn delegate_session_id(agent_name: &str, execution_channel: &str, prompt: &str) -> String {
-    let seed = format!("{execution_channel}:{agent_name}:{prompt}");
-    let digest = Sha256::digest(seed.as_bytes());
-    format!("delegate_agentic_{}", &hex::encode(digest)[..16])
-}
 
 #[derive(Debug, Clone, Default)]
 struct DelegateToolCallReport {
@@ -184,8 +172,6 @@ pub struct DelegateTool {
     approval: Option<Arc<ApprovalManager>>,
     /// Channel label used for delegated approval audit entries.
     execution_channel: String,
-    /// Memory backend used to persist delegate HostAgent episodes.
-    episode_memory: Arc<dyn Memory>,
 }
 
 impl DelegateTool {
@@ -218,7 +204,6 @@ impl DelegateTool {
             multimodal_config: crate::config::MultimodalConfig::default(),
             approval: None,
             execution_channel: "delegate".to_string(),
-            episode_memory: Arc::new(NoneMemory::new()),
         }
     }
 
@@ -257,7 +242,6 @@ impl DelegateTool {
             multimodal_config: crate::config::MultimodalConfig::default(),
             approval: None,
             execution_channel: "delegate".to_string(),
-            episode_memory: Arc::new(NoneMemory::new()),
         }
     }
 
@@ -282,11 +266,6 @@ impl DelegateTool {
     /// Override execution channel label used in approval logs.
     pub fn with_execution_channel(mut self, channel: impl Into<String>) -> Self {
         self.execution_channel = channel.into();
-        self
-    }
-
-    pub fn with_episode_memory(mut self, episode_memory: Arc<dyn Memory>) -> Self {
-        self.episode_memory = episode_memory;
         self
     }
 }
@@ -643,14 +622,7 @@ impl DelegateTool {
             Some(sub_tool_count),
         );
 
-        let episode_manager = EpisodeManager::load_or_new(
-            Arc::clone(&self.episode_memory),
-            delegate_session_id(agent_name, &self.execution_channel, full_prompt),
-            full_prompt.to_string(),
-        )
-        .await?;
-        let mut host = HostAgent::new(Arc::new(DelegateRuntimePerceptionProvider), episode_manager);
-        host.register_worker(Arc::new(DelegateAgenticWorker {
+        let worker = DelegateAgenticWorker {
             provider,
             tools_registry: sub_tools,
             observer,
@@ -665,28 +637,28 @@ impl DelegateTool {
             system_prompt,
             approval: self.approval.clone(),
             tool_report_sink: Arc::clone(&tool_report_sink),
-        }));
+        };
 
         let result = tokio::time::timeout(
             Duration::from_secs(DELEGATE_AGENTIC_TIMEOUT_SECS),
-            host.run_task_with_result(full_prompt, full_prompt),
+            worker.run(full_prompt),
         )
         .await;
 
         match result {
-            Ok(Ok(tool_result)) => {
+            Ok(Ok(output)) => {
                 let report = snapshot_delegate_report(&tool_report_sink);
                 record_delegate_subagent_end(
                     &trace_context,
                     delegate_started_at.elapsed().as_millis(),
-                    tool_result.success,
-                    tool_result.error.as_deref(),
+                    true,
+                    None,
                     &report,
                 );
-                let rendered = if tool_result.output.trim().is_empty() {
+                let rendered = if output.trim().is_empty() {
                     "[Empty response]".to_string()
                 } else {
-                    tool_result.output
+                    output
                 };
 
                 Ok(ToolResult {
@@ -737,24 +709,6 @@ impl DelegateTool {
     }
 }
 
-#[derive(Default)]
-struct DelegateRuntimePerceptionProvider;
-
-#[async_trait]
-impl PerceptionProvider for DelegateRuntimePerceptionProvider {
-    fn name(&self) -> &str {
-        "delegate_runtime_perception"
-    }
-
-    async fn capture_state(&self) -> anyhow::Result<ScreenState> {
-        Ok(ScreenState {
-            screenshot_path: None,
-            widget_tree: None,
-            extracted_text: Vec::new(),
-        })
-    }
-}
-
 struct DelegateAgenticWorker {
     provider: Arc<dyn Provider>,
     tools_registry: Vec<Box<dyn Tool>>,
@@ -772,21 +726,8 @@ struct DelegateAgenticWorker {
     tool_report_sink: Arc<Mutex<DelegateToolCallReport>>,
 }
 
-#[async_trait]
-impl AppWorker for DelegateAgenticWorker {
-    fn name(&self) -> &str {
-        "delegate_agentic_worker"
-    }
-
-    fn can_handle(&self, _application_context: &str) -> bool {
-        true
-    }
-
-    async fn execute_step(
-        &self,
-        task_instruction: &str,
-        _current_state: &ScreenState,
-    ) -> anyhow::Result<ToolResult> {
+impl DelegateAgenticWorker {
+    async fn run(&self, task_instruction: &str) -> anyhow::Result<String> {
         let mut history = Vec::new();
         if let Some(system_prompt) = self.system_prompt.as_ref() {
             history.push(crate::providers::ChatMessage::system(system_prompt.clone()));
@@ -815,7 +756,6 @@ impl AppWorker for DelegateAgenticWorker {
             &[],
             None,
             Some(&mut tool_outcomes),
-            crate::config::ClickAtPreflightMode::default(),
             None,
         )
         .await;
@@ -828,14 +768,7 @@ impl AppWorker for DelegateAgenticWorker {
             aggregate.record_outcomes(&tool_outcomes);
         }
 
-        match response {
-            Ok(output) => Ok(ToolResult {
-                success: true,
-                output: step_report.append_footer("agentic", &self.agent_name, output),
-                error: None,
-            }),
-            Err(err) => Err(err),
-        }
+        response.map(|output| step_report.append_footer("agentic", &self.agent_name, output))
     }
 }
 

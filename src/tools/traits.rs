@@ -416,12 +416,12 @@ mod tests {
         let result = ToolResult {
             success: false,
             output: "stdout details".into(),
-            error: Some("osascript failed".into()),
+            error: Some("command failed".into()),
         };
 
         assert_eq!(
             result.diagnostic_output(),
-            "Error: osascript failed\nstdout details"
+            "Error: command failed\nstdout details"
         );
     }
 
@@ -429,10 +429,10 @@ mod tests {
     fn diagnostic_output_avoids_duplicate_error_text() {
         let result = ToolResult {
             success: false,
-            output: "Error: osascript failed".into(),
-            error: Some("osascript failed".into()),
+            output: "Error: command failed".into(),
+            error: Some("command failed".into()),
         };
 
-        assert_eq!(result.diagnostic_output(), "Error: osascript failed");
+        assert_eq!(result.diagnostic_output(), "Error: command failed");
     }
 }

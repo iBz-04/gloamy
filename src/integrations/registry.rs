@@ -580,19 +580,6 @@ pub fn all_integrations() -> Vec<IntegrationEntry> {
             category: IntegrationCategory::Social,
             status_fn: |_| IntegrationStatus::ComingSoon,
         },
-        // ── Platforms ───────────────────────────────────────────
-        IntegrationEntry {
-            name: "macOS",
-            description: "Native support + AppleScript",
-            category: IntegrationCategory::Platform,
-            status_fn: |_| {
-                if cfg!(target_os = "macos") {
-                    IntegrationStatus::Active
-                } else {
-                    IntegrationStatus::Available
-                }
-            },
-        },
         IntegrationEntry {
             name: "Linux",
             description: "Native support",
@@ -750,18 +737,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn macos_active_on_macos() {
-        let config = Config::default();
-        let entries = all_integrations();
-        let macos = entries.iter().find(|e| e.name == "macOS").unwrap();
-        let status = (macos.status_fn)(&config);
-        if cfg!(target_os = "macos") {
-            assert!(matches!(status, IntegrationStatus::Active));
-        } else {
-            assert!(matches!(status, IntegrationStatus::Available));
-        }
-    }
 
     #[test]
     fn category_counts_reasonable() {

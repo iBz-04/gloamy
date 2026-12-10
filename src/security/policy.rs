@@ -122,7 +122,6 @@ impl Default for SecurityPolicy {
                 "head".into(),
                 "tail".into(),
                 "date".into(),
-                "osascript".into(),
                 "sleep".into(),
             ],
             forbidden_paths: vec![
@@ -165,7 +164,6 @@ impl Default for SecurityPolicy {
                 "head".into(),
                 "tail".into(),
                 "date".into(),
-                "osascript".into(),
                 "sleep".into(),
             ])),
             live_allowed_commands_overridden: Arc::new(AtomicBool::new(false)),
@@ -1277,7 +1275,6 @@ impl SecurityPolicy {
             "xdg-open",
             "xclip",
             "xsel",
-            "osascript",
             "sleep",
             "watch",
             "timeout",
@@ -2826,26 +2823,6 @@ mod tests {
             ..SecurityPolicy::default()
         };
         assert!(!p.is_command_allowed("python3 - <<PY"));
-    }
-
-    #[test]
-    fn jxa_heredoc_body_with_gt_and_semicolons_is_not_blocked() {
-        let p = SecurityPolicy {
-            allowed_commands: vec!["osascript".into(), "sleep".into()],
-            ..SecurityPolicy::default()
-        };
-        let cmd = "osascript -e 'tell application \"Microsoft PowerPoint\" to activate' \
-                   && sleep 2 \
-                   && osascript -l JavaScript <<'JXA'\n\
-                   const ppt = Application('Microsoft PowerPoint');\n\
-                   try {\n\
-                     if (ppt.presentations.length > 0) { ppt.activate(); }\n\
-                   } catch (e) {}\n\
-                   JXA";
-        assert!(
-            p.is_command_allowed(cmd),
-            "JXA heredoc with > and ; in body should not be blocked by redirect gate"
-        );
     }
 
     #[test]
