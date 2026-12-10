@@ -17,9 +17,6 @@ When the claws 🦞 are asleep the gloamies 🦉 come out to play !
 Hi I'm Gloamy, I execute tasks on your behalf without deleting your stuff, leaking your private business, oh and I'm lightweight unlike that damn lobster  (openclaw).
 
 # Overview
-![Mobile](assets/mobile_shots.png)
-![Desktop](assets/desktop.png)
-
 
 Gloamy is built around explicit subsystem contracts:
 
@@ -69,7 +66,6 @@ High-level repository map:
 - [`src/gateway/`](src/gateway): HTTP and websocket gateway
 - [`src/runtime/`](src/runtime): runtime adapters
 - [`src/peripherals/`](src/peripherals): hardware integrations
-- [`web/`](web): Vue 3 web application
 - [`docs/`](docs): operator, reference, and contribution docs
 
 ## Key Properties
@@ -195,7 +191,7 @@ Reference: [`docs/one-click-bootstrap.md`](docs/one-click-bootstrap.md)
 
 ### Docker
 
-To run the agent daemon and the web UI as containers:
+To run the agent daemon as a container:
 
 ```bash
 cp .env.example .env
@@ -207,10 +203,9 @@ Add a provider API key to `.env`, then:
 docker compose up -d --build
 ```
 
-The UI is served at <http://127.0.0.1:8080>, and the gateway API at
-<http://127.0.0.1:42617>. Both are bound to loopback. On first start the gateway
-prints a one-time pairing code — read it with `docker compose logs gloamy` and
-enter it in the UI.
+The gateway API is served at <http://127.0.0.1:42617>, bound to loopback. On
+first start the gateway prints a one-time pairing code — read it with
+`docker compose logs gloamy`.
 
 Reference: [`docs/docker-deployment.md`](docs/docker-deployment.md)
 
@@ -259,26 +254,6 @@ What it does not do:
 - it does not convert OpenClaw config into Gloamy `config.toml`
 
 If you want a safe preview of the candidate entries without writing data, use `--dry-run`.
-
-## Web App
-
-This repository also includes a web application in [`web/`](web), built with Vue 3 and Vite.
-
-Use the web app for the primary UI, and use the gateway for webhook/API access.
-
-The app is a thin client over the gateway's REST + SSE API. It reaches the
-daemon over same-origin paths (`/api/*`, `/pair`, `/health`), which the dev
-server forwards, so no CORS configuration is required.
-
-If you want to run the UI locally, start the gateway first, then:
-
-```bash
-cd web
-pnpm install
-pnpm dev
-```
-
-For setup, development, and deployment details, see [`web/README.md`](web/README.md).
 
 ## Running Modes
 

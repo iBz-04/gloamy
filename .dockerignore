@@ -1,5 +1,4 @@
 # Build context for the root Dockerfile (the Rust `gloamy` binary).
-# The web UI has its own context and its own web/.dockerignore.
 #
 # ⚠️  Build-critical paths — excluding any of these breaks `cargo build`:
 #   firmware/**                     embedded by src/peripherals via include_str!
@@ -21,9 +20,6 @@
 target
 .cache
 
-# The frontend is built from its own context (see web/Dockerfile), and its
-# node_modules tree would otherwise dominate this context.
-web
 node_modules
 
 # Docs, examples, and tests are not needed in runtime images

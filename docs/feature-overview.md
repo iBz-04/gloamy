@@ -64,12 +64,6 @@ Important security and runtime properties include:
 - deny-by-default channel allowlists
 - explicit policy for tool and command execution
 
-### Web app
-
-The repository also includes a web app in `web/`, built with Vue 3 and Vite.
-
-It is the main UI for people who want a graphical workflow rather than the terminal-first path.
-
 ### Hardware and peripherals
 
 Gloamy also includes hardware/peripheral integration paths for boards and device workflows.

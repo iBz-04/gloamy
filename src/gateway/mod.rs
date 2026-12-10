@@ -9,7 +9,6 @@
 
 pub mod api;
 pub mod sse;
-pub mod static_files;
 pub mod ws;
 
 use crate::agent::Agent;
@@ -712,8 +711,6 @@ pub async fn run_gateway(host: &str, port: u16, config: Config) -> Result<()> {
         .route("/api/events", get(sse::handle_sse_events))
         // ── WebSocket agent chat ──
         .route("/ws/chat", get(ws::handle_ws_chat))
-        // ── Deprecated browser dashboard routes ──
-        .route("/_app/{*path}", get(static_files::handle_static))
         // ── Config PUT with larger body limit ──
         .merge(config_put_router)
         .with_state(state.clone())
@@ -723,9 +720,7 @@ pub async fn run_gateway(host: &str, port: u16, config: Config) -> Result<()> {
         ))
         .merge(chat_router)
         .layer(cors_layer)
-        .layer(RequestBodyLimitLayer::new(MAX_BODY_SIZE))
-        // ── Desktop-only fallback for removed browser dashboard ──
-        .fallback(get(static_files::handle_spa_fallback));
+        .layer(RequestBodyLimitLayer::new(MAX_BODY_SIZE));
 
     // Run the server
     axum::serve(
