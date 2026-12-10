@@ -737,7 +737,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn category_counts_reasonable() {
         let entries = all_integrations();
