@@ -7,6 +7,7 @@ pub mod loop_;
 pub mod memory_loader;
 mod observation;
 pub mod prompt;
+mod stuck;
 pub mod task_store;
 
 #[cfg(test)]

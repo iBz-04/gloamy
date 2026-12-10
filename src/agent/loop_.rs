@@ -3264,6 +3264,7 @@ pub(crate) async fn run_tool_call_loop(
     let use_native_tools = provider.supports_native_tools() && !tool_specs.is_empty();
     let turn_id = Uuid::new_v4().to_string();
     let mut seen_tool_signatures: HashSet<(String, String)> = HashSet::new();
+    let mut repeated_failures = crate::agent::stuck::RepeatedFailures::default();
     let mut execution_checkpoint_note: Option<String> = None;
     let mut continuation_guard_note: Option<String> = None;
     let mut unresolved_failed_steps: Vec<String> = Vec::new();
@@ -4134,6 +4135,15 @@ pub(crate) async fn run_tool_call_loop(
             })
             .collect();
         execution_checkpoint_note = build_execution_checkpoint_note(&checkpoint_items);
+        for item in checkpoint_items.iter().filter(|item| !item.success) {
+            if let Some(warning) =
+                repeated_failures.record(&item.tool_name, classify_tool_failure(&item.output))
+            {
+                let note = execution_checkpoint_note.get_or_insert_with(String::new);
+                note.push_str(&warning);
+                note.push('\n');
+            }
+        }
 
         for (idx, entry) in ordered_results.into_iter().enumerate() {
             if let Some((tool_name, tool_call_id, outcome)) = entry {
