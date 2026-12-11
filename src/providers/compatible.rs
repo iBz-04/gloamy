@@ -16,6 +16,10 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 
+/// Local models on a CPU take minutes over a full agent prompt.
+const REQUEST_TIMEOUT_SECS: u64 = 600;
+const CONNECT_TIMEOUT_SECS: u64 = 10;
+
 /// A provider that speaks the OpenAI-compatible chat completions API.
 /// Used by: Venice, Vercel AI Gateway, Cloudflare AI Gateway, Moonshot,
 /// Synthetic, `OpenCode` Zen, `Z.AI`, `GLM`, `MiniMax`, Bedrock, Qianfan, Groq, Mistral, `xAI`, etc.
@@ -212,8 +216,8 @@ impl OpenAiCompatibleProvider {
             }
 
             let builder = Client::builder()
-                .timeout(std::time::Duration::from_secs(120))
-                .connect_timeout(std::time::Duration::from_secs(10))
+                .timeout(std::time::Duration::from_secs(REQUEST_TIMEOUT_SECS))
+                .connect_timeout(std::time::Duration::from_secs(CONNECT_TIMEOUT_SECS))
                 .default_headers(headers);
             let builder =
                 crate::config::apply_runtime_proxy_to_builder(builder, "provider.compatible");
@@ -224,7 +228,11 @@ impl OpenAiCompatibleProvider {
             });
         }
 
-        crate::config::build_runtime_proxy_client_with_timeouts("provider.compatible", 120, 10)
+        crate::config::build_runtime_proxy_client_with_timeouts(
+            "provider.compatible",
+            REQUEST_TIMEOUT_SECS,
+            CONNECT_TIMEOUT_SECS,
+        )
     }
 
     /// Build the full URL for chat completions, detecting if base_url already includes the path.
