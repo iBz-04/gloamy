@@ -1287,6 +1287,21 @@ pub(crate) fn extract_task_plan(text: &str) -> Option<String> {
     Some(inner.to_string())
 }
 
+/// Remove every `<plan>...</plan>` block: plans steer the loop and are not for the user.
+fn strip_task_plans(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<plan>") {
+        let Some(length) = rest[start..].find("</plan>") else {
+            break;
+        };
+        shown.push_str(&rest[..start]);
+        rest = &rest[start + length + "</plan>".len()..];
+    }
+    shown.push_str(rest);
+    shown.trim().to_string()
+}
+
 /// Convert a tool registry to OpenAI function-calling format for native tool support.
 fn tools_to_openai_format(tools_registry: &[Box<dyn Tool>]) -> Vec<serde_json::Value> {
     tools_registry
@@ -3524,11 +3539,11 @@ pub(crate) async fn run_tool_call_loop(
                 }
             };
 
-        let display_text = if parsed_text.is_empty() {
-            response_text.clone()
+        let display_text = strip_task_plans(if parsed_text.is_empty() {
+            &response_text
         } else {
-            parsed_text
-        };
+            &parsed_text
+        });
 
         if let Some(plan) = extract_task_plan(&response_text) {
             task_plan_note = Some(format!("## Task Plan\n\n{plan}"));
@@ -7829,6 +7844,13 @@ Let me check the result."#;
         let parsed: serde_json::Value = serde_json::from_str(result.as_deref().unwrap()).unwrap();
         assert_eq!(parsed["content"].as_str(), Some("answer"));
         assert!(parsed.get("reasoning_content").is_none());
+    }
+
+    #[test]
+    fn strip_task_plans_hides_plans_from_the_reply() {
+        let text = "<plan>\n- [ ] Read\n</plan>The bulb is on.\n<plan>- [x] Read</plan>";
+        assert_eq!(strip_task_plans(text), "The bulb is on.");
+        assert_eq!(strip_task_plans("No plan here."), "No plan here.");
     }
 
     #[test]
