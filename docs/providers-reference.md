@@ -208,6 +208,9 @@ default_provider = "custom:https://your-api.example.com"
 default_provider = "anthropic-custom:https://your-api.example.com"
 ```
 
+- A `custom:` endpoint reads its key from `CUSTOM_API_KEY`, then from `GLOAMY_API_KEY` and `API_KEY`. Use `CUSTOM_API_KEY` when another provider also runs, because the generic variables are read by every provider that has no key of its own.
+- HTTPS endpoints are checked against the system's trusted certificates, so a private CA works once it is installed on the machine.
+
 ## MiniMax OAuth Setup (config.toml)
 
 Set the MiniMax provider and OAuth placeholder in config:

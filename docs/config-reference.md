@@ -668,6 +668,27 @@ Notes:
 - Place `.md`/`.txt` datasheet files named by board (e.g. `nucleo-f401re.md`, `rpi-gpio.md`) in `datasheet_dir` for RAG retrieval.
 - See [hardware-peripherals-design.md](hardware-peripherals-design.md) for board protocol and firmware notes.
 
+## `[reliability]`
+
+| Key | Default | Purpose |
+|---|---|---|
+| `fallback_providers` | `[]` | Providers tried after the primary one |
+| `model_fallbacks` | `{}` | Models tried after the requested model, on every unpinned provider |
+| `provider_models` | `{}` | Fallback providers pinned to one model; each is tried once, after the others have run through the whole model chain |
+
+Example: Claude first, then a local model.
+
+```toml
+[reliability]
+fallback_providers = ["custom:https://llm.example.com/v1"]
+
+[reliability.model_fallbacks]
+"claude-opus-5-5" = ["claude-opus-4-8", "claude-sonnet-5-5"]
+
+[reliability.provider_models]
+"custom:https://llm.example.com/v1" = "lfm3-1.7b"
+```
+
 ## Environment Variables
 
 Gloamy recognizes several environment variables for runtime configuration. Precedence: environment variables override config file values.

@@ -231,6 +231,9 @@ pub struct ReliableProvider {
     key_index: AtomicUsize,
     /// Per-model fallback chains: model_name → [fallback_model_1, fallback_model_2, ...]
     model_fallbacks: HashMap<String, Vec<String>>,
+    /// Providers pinned to one model: tried once each, after every other
+    /// provider has run through the whole model chain.
+    provider_models: HashMap<String, String>,
 }
 
 impl ReliableProvider {
@@ -246,6 +249,7 @@ impl ReliableProvider {
             api_keys: Vec::new(),
             key_index: AtomicUsize::new(0),
             model_fallbacks: HashMap::new(),
+            provider_models: HashMap::new(),
         }
     }
 
@@ -259,6 +263,36 @@ impl ReliableProvider {
     pub fn with_model_fallbacks(mut self, fallbacks: HashMap<String, Vec<String>>) -> Self {
         self.model_fallbacks = fallbacks;
         self
+    }
+
+    /// Pin providers to one model each and move them to the end of the order.
+    pub fn with_provider_models(mut self, provider_models: HashMap<String, String>) -> Self {
+        self.provider_models = provider_models;
+        self
+    }
+
+    /// Every (provider, model) call in order: each model of the chain on the
+    /// unpinned providers, then each pinned provider with its own model.
+    fn attempts<'a>(&'a self, model: &'a str) -> Vec<(&'a str, &'a dyn Provider, &'a str)> {
+        let (pinned, unpinned): (Vec<_>, Vec<_>) = self
+            .providers
+            .iter()
+            .partition(|(name, _)| self.provider_models.contains_key(name));
+        let mut attempts: Vec<_> = self
+            .model_chain(model)
+            .into_iter()
+            .flat_map(|m| {
+                unpinned
+                    .iter()
+                    .map(move |(n, p)| (n.as_str(), p.as_ref(), m))
+            })
+            .collect();
+        attempts.extend(
+            pinned
+                .iter()
+                .map(|(n, p)| (n.as_str(), p.as_ref(), self.provider_models[n].as_str())),
+        );
+        attempts
     }
 
     /// Build the list of models to try: [original, fallback1, fallback2, ...]
@@ -309,116 +343,105 @@ impl Provider for ReliableProvider {
         model: &str,
         temperature: f64,
     ) -> anyhow::Result<String> {
-        let models = self.model_chain(model);
         let mut failures = Vec::new();
 
         // Outer: model fallback chain. Middle: provider priority. Inner: retries.
         // Each iteration: attempt one (provider, model) call. On success, return
         // immediately. On non-retryable error, break to next provider. On
         // retryable error, sleep with exponential backoff and retry.
-        for current_model in &models {
-            for (provider_name, provider) in &self.providers {
-                let mut backoff_ms = self.base_backoff_ms;
+        for (provider_name, provider, current_model) in self.attempts(model) {
+            let mut backoff_ms = self.base_backoff_ms;
 
-                for attempt in 0..=self.max_retries {
-                    match provider
-                        .chat_with_system(system_prompt, message, current_model, temperature)
-                        .await
-                    {
-                        Ok(resp) => {
-                            if attempt > 0 || *current_model != model {
-                                tracing::info!(
-                                    provider = provider_name,
-                                    model = *current_model,
-                                    attempt,
-                                    original_model = model,
-                                    "Provider recovered (failover/retry)"
-                                );
-                            }
-                            return Ok(resp);
-                        }
-                        Err(e) => {
-                            let non_retryable_rate_limit = is_non_retryable_rate_limit(&e);
-                            let non_retryable = is_non_retryable(&e) || non_retryable_rate_limit;
-                            let rate_limited = is_rate_limited(&e);
-                            let failure_reason = failure_reason(rate_limited, non_retryable);
-                            let error_detail = compact_error_detail(&e);
-
-                            push_failure(
-                                &mut failures,
-                                provider_name,
-                                current_model,
-                                attempt + 1,
-                                self.max_retries + 1,
-                                failure_reason,
-                                &error_detail,
+            for attempt in 0..=self.max_retries {
+                match provider
+                    .chat_with_system(system_prompt, message, current_model, temperature)
+                    .await
+                {
+                    Ok(resp) => {
+                        if attempt > 0 || current_model != model {
+                            tracing::info!(
+                                provider = provider_name,
+                                model = current_model,
+                                attempt,
+                                original_model = model,
+                                "Provider recovered (failover/retry)"
                             );
+                        }
+                        return Ok(resp);
+                    }
+                    Err(e) => {
+                        let non_retryable_rate_limit = is_non_retryable_rate_limit(&e);
+                        let non_retryable = is_non_retryable(&e) || non_retryable_rate_limit;
+                        let rate_limited = is_rate_limited(&e);
+                        let failure_reason = failure_reason(rate_limited, non_retryable);
+                        let error_detail = compact_error_detail(&e);
 
-                            // Rate-limit with rotatable keys: cycle to the next API key
-                            // so the retry hits a different quota bucket.
-                            if rate_limited && !non_retryable_rate_limit {
-                                if let Some(new_key) = self.rotate_key() {
-                                    tracing::warn!(
-                                        provider = provider_name,
-                                        error = %error_detail,
-                                        "Rate limited; key rotation selected key ending ...{} \
-                                         but cannot apply (Provider trait has no set_api_key). \
-                                         Retrying with original key.",
-                                        &new_key[new_key.len().saturating_sub(4)..]
-                                    );
-                                }
-                            }
+                        push_failure(
+                            &mut failures,
+                            provider_name,
+                            current_model,
+                            attempt + 1,
+                            self.max_retries + 1,
+                            failure_reason,
+                            &error_detail,
+                        );
 
-                            if non_retryable {
+                        // Rate-limit with rotatable keys: cycle to the next API key
+                        // so the retry hits a different quota bucket.
+                        if rate_limited && !non_retryable_rate_limit {
+                            if let Some(new_key) = self.rotate_key() {
                                 tracing::warn!(
                                     provider = provider_name,
-                                    model = *current_model,
                                     error = %error_detail,
-                                    "Non-retryable error, moving on"
+                                    "Rate limited; key rotation selected key ending ...{} \
+                                     but cannot apply (Provider trait has no set_api_key). \
+                                     Retrying with original key.",
+                                    &new_key[new_key.len().saturating_sub(4)..]
                                 );
+                            }
+                        }
 
-                                if is_context_window_exceeded(&e) {
-                                    anyhow::bail!(
+                        if non_retryable {
+                            tracing::warn!(
+                                provider = provider_name,
+                                model = current_model,
+                                error = %error_detail,
+                                "Non-retryable error, moving on"
+                            );
+
+                            if is_context_window_exceeded(&e) {
+                                anyhow::bail!(
                                         "Request exceeds model context window; retries and fallbacks were skipped. Attempts:\n{}",
                                         failures.join("\n")
                                     );
-                                }
-
-                                break;
                             }
 
-                            if attempt < self.max_retries {
-                                let wait = self.compute_backoff(backoff_ms, &e);
-                                tracing::warn!(
-                                    provider = provider_name,
-                                    model = *current_model,
-                                    attempt = attempt + 1,
-                                    backoff_ms = wait,
-                                    reason = failure_reason,
-                                    error = %error_detail,
-                                    "Provider call failed, retrying"
-                                );
-                                tokio::time::sleep(Duration::from_millis(wait)).await;
-                                backoff_ms = (backoff_ms.saturating_mul(2)).min(10_000);
-                            }
+                            break;
+                        }
+
+                        if attempt < self.max_retries {
+                            let wait = self.compute_backoff(backoff_ms, &e);
+                            tracing::warn!(
+                                provider = provider_name,
+                                model = current_model,
+                                attempt = attempt + 1,
+                                backoff_ms = wait,
+                                reason = failure_reason,
+                                error = %error_detail,
+                                "Provider call failed, retrying"
+                            );
+                            tokio::time::sleep(Duration::from_millis(wait)).await;
+                            backoff_ms = (backoff_ms.saturating_mul(2)).min(10_000);
                         }
                     }
                 }
-
-                tracing::warn!(
-                    provider = provider_name,
-                    model = *current_model,
-                    "Exhausted retries, trying next provider/model"
-                );
             }
 
-            if *current_model != model {
-                tracing::warn!(
-                    original_model = model,
-                    fallback_model = *current_model,
-                    "Model fallback exhausted all providers, trying next fallback model"
-                );
-            }
+            tracing::warn!(
+                provider = provider_name,
+                model = current_model,
+                "Exhausted retries, trying next provider/model"
+            );
         }
 
         anyhow::bail!(
@@ -433,102 +456,99 @@ impl Provider for ReliableProvider {
         model: &str,
         temperature: f64,
     ) -> anyhow::Result<String> {
-        let models = self.model_chain(model);
         let mut failures = Vec::new();
 
-        for current_model in &models {
-            for (provider_name, provider) in &self.providers {
-                let mut backoff_ms = self.base_backoff_ms;
+        for (provider_name, provider, current_model) in self.attempts(model) {
+            let mut backoff_ms = self.base_backoff_ms;
 
-                for attempt in 0..=self.max_retries {
-                    match provider
-                        .chat_with_history(messages, current_model, temperature)
-                        .await
-                    {
-                        Ok(resp) => {
-                            if attempt > 0 || *current_model != model {
-                                tracing::info!(
-                                    provider = provider_name,
-                                    model = *current_model,
-                                    attempt,
-                                    original_model = model,
-                                    "Provider recovered (failover/retry)"
-                                );
-                            }
-                            return Ok(resp);
-                        }
-                        Err(e) => {
-                            let non_retryable_rate_limit = is_non_retryable_rate_limit(&e);
-                            let non_retryable = is_non_retryable(&e) || non_retryable_rate_limit;
-                            let rate_limited = is_rate_limited(&e);
-                            let failure_reason = failure_reason(rate_limited, non_retryable);
-                            let error_detail = compact_error_detail(&e);
-
-                            push_failure(
-                                &mut failures,
-                                provider_name,
-                                current_model,
-                                attempt + 1,
-                                self.max_retries + 1,
-                                failure_reason,
-                                &error_detail,
+            for attempt in 0..=self.max_retries {
+                match provider
+                    .chat_with_history(messages, current_model, temperature)
+                    .await
+                {
+                    Ok(resp) => {
+                        if attempt > 0 || current_model != model {
+                            tracing::info!(
+                                provider = provider_name,
+                                model = current_model,
+                                attempt,
+                                original_model = model,
+                                "Provider recovered (failover/retry)"
                             );
+                        }
+                        return Ok(resp);
+                    }
+                    Err(e) => {
+                        let non_retryable_rate_limit = is_non_retryable_rate_limit(&e);
+                        let non_retryable = is_non_retryable(&e) || non_retryable_rate_limit;
+                        let rate_limited = is_rate_limited(&e);
+                        let failure_reason = failure_reason(rate_limited, non_retryable);
+                        let error_detail = compact_error_detail(&e);
 
-                            if rate_limited && !non_retryable_rate_limit {
-                                if let Some(new_key) = self.rotate_key() {
-                                    tracing::warn!(
-                                        provider = provider_name,
-                                        error = %error_detail,
-                                        "Rate limited; key rotation selected key ending ...{} \
-                                         but cannot apply (Provider trait has no set_api_key). \
-                                         Retrying with original key.",
-                                        &new_key[new_key.len().saturating_sub(4)..]
-                                    );
-                                }
-                            }
+                        push_failure(
+                            &mut failures,
+                            provider_name,
+                            current_model,
+                            attempt + 1,
+                            self.max_retries + 1,
+                            failure_reason,
+                            &error_detail,
+                        );
 
-                            if non_retryable {
+                        if rate_limited && !non_retryable_rate_limit {
+                            if let Some(new_key) = self.rotate_key() {
                                 tracing::warn!(
                                     provider = provider_name,
-                                    model = *current_model,
                                     error = %error_detail,
-                                    "Non-retryable error, moving on"
+                                    "Rate limited; key rotation selected key ending ...{} \
+                                     but cannot apply (Provider trait has no set_api_key). \
+                                     Retrying with original key.",
+                                    &new_key[new_key.len().saturating_sub(4)..]
                                 );
+                            }
+                        }
 
-                                if is_context_window_exceeded(&e) {
-                                    anyhow::bail!(
+                        if non_retryable {
+                            tracing::warn!(
+                                provider = provider_name,
+                                model = current_model,
+                                error = %error_detail,
+                                "Non-retryable error, moving on"
+                            );
+
+                            if is_context_window_exceeded(&e) {
+                                anyhow::bail!(
                                         "Request exceeds model context window; retries and fallbacks were skipped. Attempts:\n{}",
                                         failures.join("\n")
                                     );
-                                }
-
-                                break;
                             }
 
-                            if attempt < self.max_retries {
-                                let wait = self.compute_backoff(backoff_ms, &e);
-                                tracing::warn!(
-                                    provider = provider_name,
-                                    model = *current_model,
-                                    attempt = attempt + 1,
-                                    backoff_ms = wait,
-                                    reason = failure_reason,
-                                    error = %error_detail,
-                                    "Provider call failed, retrying"
-                                );
-                                tokio::time::sleep(Duration::from_millis(wait)).await;
-                                backoff_ms = (backoff_ms.saturating_mul(2)).min(10_000);
-                            }
+                            break;
+                        }
+
+                        if attempt < self.max_retries {
+                            let wait = self.compute_backoff(backoff_ms, &e);
+                            tracing::warn!(
+                                provider = provider_name,
+                                model = current_model,
+                                attempt = attempt + 1,
+                                backoff_ms = wait,
+                                reason = failure_reason,
+                                error = %error_detail,
+                                "Provider call failed, retrying"
+                            );
+                            tokio::time::sleep(Duration::from_millis(wait)).await;
+                            backoff_ms = (backoff_ms.saturating_mul(2)).min(10_000);
                         }
                     }
                 }
-
-                tracing::warn!(
-                    provider = provider_name,
-                    model = *current_model,
-                    "Exhausted retries, trying next provider/model"
-                );
             }
+
+            tracing::warn!(
+                provider = provider_name,
+                model = current_model,
+                "Exhausted retries, trying next provider/model"
+            );
         }
 
         anyhow::bail!(
@@ -557,102 +577,99 @@ impl Provider for ReliableProvider {
         model: &str,
         temperature: f64,
     ) -> anyhow::Result<ChatResponse> {
-        let models = self.model_chain(model);
         let mut failures = Vec::new();
 
-        for current_model in &models {
-            for (provider_name, provider) in &self.providers {
-                let mut backoff_ms = self.base_backoff_ms;
+        for (provider_name, provider, current_model) in self.attempts(model) {
+            let mut backoff_ms = self.base_backoff_ms;
 
-                for attempt in 0..=self.max_retries {
-                    match provider
-                        .chat_with_tools(messages, tools, current_model, temperature)
-                        .await
-                    {
-                        Ok(resp) => {
-                            if attempt > 0 || *current_model != model {
-                                tracing::info!(
-                                    provider = provider_name,
-                                    model = *current_model,
-                                    attempt,
-                                    original_model = model,
-                                    "Provider recovered (failover/retry)"
-                                );
-                            }
-                            return Ok(resp);
-                        }
-                        Err(e) => {
-                            let non_retryable_rate_limit = is_non_retryable_rate_limit(&e);
-                            let non_retryable = is_non_retryable(&e) || non_retryable_rate_limit;
-                            let rate_limited = is_rate_limited(&e);
-                            let failure_reason = failure_reason(rate_limited, non_retryable);
-                            let error_detail = compact_error_detail(&e);
-
-                            push_failure(
-                                &mut failures,
-                                provider_name,
-                                current_model,
-                                attempt + 1,
-                                self.max_retries + 1,
-                                failure_reason,
-                                &error_detail,
+            for attempt in 0..=self.max_retries {
+                match provider
+                    .chat_with_tools(messages, tools, current_model, temperature)
+                    .await
+                {
+                    Ok(resp) => {
+                        if attempt > 0 || current_model != model {
+                            tracing::info!(
+                                provider = provider_name,
+                                model = current_model,
+                                attempt,
+                                original_model = model,
+                                "Provider recovered (failover/retry)"
                             );
+                        }
+                        return Ok(resp);
+                    }
+                    Err(e) => {
+                        let non_retryable_rate_limit = is_non_retryable_rate_limit(&e);
+                        let non_retryable = is_non_retryable(&e) || non_retryable_rate_limit;
+                        let rate_limited = is_rate_limited(&e);
+                        let failure_reason = failure_reason(rate_limited, non_retryable);
+                        let error_detail = compact_error_detail(&e);
 
-                            if rate_limited && !non_retryable_rate_limit {
-                                if let Some(new_key) = self.rotate_key() {
-                                    tracing::warn!(
-                                        provider = provider_name,
-                                        error = %error_detail,
-                                        "Rate limited; key rotation selected key ending ...{} \
-                                         but cannot apply (Provider trait has no set_api_key). \
-                                         Retrying with original key.",
-                                        &new_key[new_key.len().saturating_sub(4)..]
-                                    );
-                                }
-                            }
+                        push_failure(
+                            &mut failures,
+                            provider_name,
+                            current_model,
+                            attempt + 1,
+                            self.max_retries + 1,
+                            failure_reason,
+                            &error_detail,
+                        );
 
-                            if non_retryable {
+                        if rate_limited && !non_retryable_rate_limit {
+                            if let Some(new_key) = self.rotate_key() {
                                 tracing::warn!(
                                     provider = provider_name,
-                                    model = *current_model,
                                     error = %error_detail,
-                                    "Non-retryable error, moving on"
+                                    "Rate limited; key rotation selected key ending ...{} \
+                                     but cannot apply (Provider trait has no set_api_key). \
+                                     Retrying with original key.",
+                                    &new_key[new_key.len().saturating_sub(4)..]
                                 );
+                            }
+                        }
 
-                                if is_context_window_exceeded(&e) {
-                                    anyhow::bail!(
+                        if non_retryable {
+                            tracing::warn!(
+                                provider = provider_name,
+                                model = current_model,
+                                error = %error_detail,
+                                "Non-retryable error, moving on"
+                            );
+
+                            if is_context_window_exceeded(&e) {
+                                anyhow::bail!(
                                         "Request exceeds model context window; retries and fallbacks were skipped. Attempts:\n{}",
                                         failures.join("\n")
                                     );
-                                }
-
-                                break;
                             }
 
-                            if attempt < self.max_retries {
-                                let wait = self.compute_backoff(backoff_ms, &e);
-                                tracing::warn!(
-                                    provider = provider_name,
-                                    model = *current_model,
-                                    attempt = attempt + 1,
-                                    backoff_ms = wait,
-                                    reason = failure_reason,
-                                    error = %error_detail,
-                                    "Provider call failed, retrying"
-                                );
-                                tokio::time::sleep(Duration::from_millis(wait)).await;
-                                backoff_ms = (backoff_ms.saturating_mul(2)).min(10_000);
-                            }
+                            break;
+                        }
+
+                        if attempt < self.max_retries {
+                            let wait = self.compute_backoff(backoff_ms, &e);
+                            tracing::warn!(
+                                provider = provider_name,
+                                model = current_model,
+                                attempt = attempt + 1,
+                                backoff_ms = wait,
+                                reason = failure_reason,
+                                error = %error_detail,
+                                "Provider call failed, retrying"
+                            );
+                            tokio::time::sleep(Duration::from_millis(wait)).await;
+                            backoff_ms = (backoff_ms.saturating_mul(2)).min(10_000);
                         }
                     }
                 }
-
-                tracing::warn!(
-                    provider = provider_name,
-                    model = *current_model,
-                    "Exhausted retries, trying next provider/model"
-                );
             }
+
+            tracing::warn!(
+                provider = provider_name,
+                model = current_model,
+                "Exhausted retries, trying next provider/model"
+            );
         }
 
         anyhow::bail!(
@@ -667,111 +684,100 @@ impl Provider for ReliableProvider {
         model: &str,
         temperature: f64,
     ) -> anyhow::Result<ChatResponse> {
-        let models = self.model_chain(model);
         let mut failures = Vec::new();
 
-        for current_model in &models {
-            for (provider_name, provider) in &self.providers {
-                let mut backoff_ms = self.base_backoff_ms;
+        for (provider_name, provider, current_model) in self.attempts(model) {
+            let mut backoff_ms = self.base_backoff_ms;
 
-                for attempt in 0..=self.max_retries {
-                    let req = ChatRequest {
-                        messages: request.messages,
-                        tools: request.tools,
-                    };
-                    match provider.chat(req, current_model, temperature).await {
-                        Ok(resp) => {
-                            if attempt > 0 || *current_model != model {
-                                tracing::info!(
-                                    provider = provider_name,
-                                    model = *current_model,
-                                    attempt,
-                                    original_model = model,
-                                    "Provider recovered (failover/retry)"
-                                );
-                            }
-                            return Ok(resp);
-                        }
-                        Err(e) => {
-                            let non_retryable_rate_limit = is_non_retryable_rate_limit(&e);
-                            let non_retryable = is_non_retryable(&e) || non_retryable_rate_limit;
-                            let rate_limited = is_rate_limited(&e);
-                            let failure_reason = failure_reason(rate_limited, non_retryable);
-                            let error_detail = compact_error_detail(&e);
-
-                            push_failure(
-                                &mut failures,
-                                provider_name,
-                                current_model,
-                                attempt + 1,
-                                self.max_retries + 1,
-                                failure_reason,
-                                &error_detail,
+            for attempt in 0..=self.max_retries {
+                let req = ChatRequest {
+                    messages: request.messages,
+                    tools: request.tools,
+                };
+                match provider.chat(req, current_model, temperature).await {
+                    Ok(resp) => {
+                        if attempt > 0 || current_model != model {
+                            tracing::info!(
+                                provider = provider_name,
+                                model = current_model,
+                                attempt,
+                                original_model = model,
+                                "Provider recovered (failover/retry)"
                             );
+                        }
+                        return Ok(resp);
+                    }
+                    Err(e) => {
+                        let non_retryable_rate_limit = is_non_retryable_rate_limit(&e);
+                        let non_retryable = is_non_retryable(&e) || non_retryable_rate_limit;
+                        let rate_limited = is_rate_limited(&e);
+                        let failure_reason = failure_reason(rate_limited, non_retryable);
+                        let error_detail = compact_error_detail(&e);
 
-                            if rate_limited && !non_retryable_rate_limit {
-                                if let Some(new_key) = self.rotate_key() {
-                                    tracing::warn!(
-                                        provider = provider_name,
-                                        error = %error_detail,
-                                        "Rate limited; key rotation selected key ending ...{} \
-                                         but cannot apply (Provider trait has no set_api_key). \
-                                         Retrying with original key.",
-                                        &new_key[new_key.len().saturating_sub(4)..]
-                                    );
-                                }
-                            }
+                        push_failure(
+                            &mut failures,
+                            provider_name,
+                            current_model,
+                            attempt + 1,
+                            self.max_retries + 1,
+                            failure_reason,
+                            &error_detail,
+                        );
 
-                            if non_retryable {
+                        if rate_limited && !non_retryable_rate_limit {
+                            if let Some(new_key) = self.rotate_key() {
                                 tracing::warn!(
                                     provider = provider_name,
-                                    model = *current_model,
                                     error = %error_detail,
-                                    "Non-retryable error, moving on"
+                                    "Rate limited; key rotation selected key ending ...{} \
+                                     but cannot apply (Provider trait has no set_api_key). \
+                                     Retrying with original key.",
+                                    &new_key[new_key.len().saturating_sub(4)..]
                                 );
+                            }
+                        }
 
-                                if is_context_window_exceeded(&e) {
-                                    anyhow::bail!(
+                        if non_retryable {
+                            tracing::warn!(
+                                provider = provider_name,
+                                model = current_model,
+                                error = %error_detail,
+                                "Non-retryable error, moving on"
+                            );
+
+                            if is_context_window_exceeded(&e) {
+                                anyhow::bail!(
                                         "Request exceeds model context window; retries and fallbacks were skipped. Attempts:\n{}",
                                         failures.join("\n")
                                     );
-                                }
-
-                                break;
                             }
 
-                            if attempt < self.max_retries {
-                                let wait = self.compute_backoff(backoff_ms, &e);
-                                tracing::warn!(
-                                    provider = provider_name,
-                                    model = *current_model,
-                                    attempt = attempt + 1,
-                                    backoff_ms = wait,
-                                    reason = failure_reason,
-                                    error = %error_detail,
-                                    "Provider call failed, retrying"
-                                );
-                                tokio::time::sleep(Duration::from_millis(wait)).await;
-                                backoff_ms = (backoff_ms.saturating_mul(2)).min(10_000);
-                            }
+                            break;
+                        }
+
+                        if attempt < self.max_retries {
+                            let wait = self.compute_backoff(backoff_ms, &e);
+                            tracing::warn!(
+                                provider = provider_name,
+                                model = current_model,
+                                attempt = attempt + 1,
+                                backoff_ms = wait,
+                                reason = failure_reason,
+                                error = %error_detail,
+                                "Provider call failed, retrying"
+                            );
+                            tokio::time::sleep(Duration::from_millis(wait)).await;
+                            backoff_ms = (backoff_ms.saturating_mul(2)).min(10_000);
                         }
                     }
                 }
-
-                tracing::warn!(
-                    provider = provider_name,
-                    model = *current_model,
-                    "Exhausted retries, trying next provider/model"
-                );
             }
 
-            if *current_model != model {
-                tracing::warn!(
-                    original_model = model,
-                    fallback_model = *current_model,
-                    "Model fallback exhausted all providers, trying next fallback model"
-                );
-            }
+            tracing::warn!(
+                provider = provider_name,
+                model = current_model,
+                "Exhausted retries, trying next provider/model"
+            );
         }
 
         anyhow::bail!(
@@ -803,10 +809,11 @@ impl Provider for ReliableProvider {
             let provider_clone = provider_name.clone();
 
             // Try the first model in the chain for streaming
-            let current_model = match self.model_chain(model).first() {
-                Some(m) => m.to_string(),
-                None => model.to_string(),
-            };
+            let current_model = self
+                .provider_models
+                .get(provider_name)
+                .map_or(model, String::as_str)
+                .to_string();
 
             // For streaming, we attempt once and propagate errors
             // The caller can retry the entire request if needed
@@ -1278,6 +1285,41 @@ mod tests {
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[0], "claude-opus");
         assert_eq!(seen[1], "claude-sonnet");
+    }
+
+    #[tokio::test]
+    async fn pinned_provider_runs_last_with_its_own_model() {
+        let mock = |fail: Vec<&'static str>, response| {
+            Arc::new(ModelAwareMock {
+                calls: Arc::new(AtomicUsize::new(0)),
+                models_seen: parking_lot::Mutex::new(Vec::new()),
+                fail_models: fail,
+                response,
+            })
+        };
+        let cloud = mock(vec!["opus", "sonnet"], "cloud");
+        let local = mock(vec![], "local");
+
+        let provider = ReliableProvider::new(
+            vec![
+                ("cloud".into(), Box::new(cloud.clone()) as Box<dyn Provider>),
+                ("local".into(), Box::new(local.clone()) as Box<dyn Provider>),
+            ],
+            0,
+            1,
+        )
+        .with_model_fallbacks(HashMap::from([(
+            "opus".to_string(),
+            vec!["sonnet".to_string()],
+        )]))
+        .with_provider_models(HashMap::from([("local".to_string(), "lfm".to_string())]));
+
+        assert_eq!(
+            provider.simple_chat("hi", "opus", 0.0).await.unwrap(),
+            "local"
+        );
+        assert_eq!(*cloud.models_seen.lock(), ["opus", "sonnet"]);
+        assert_eq!(*local.models_seen.lock(), ["lfm"]);
     }
 
     #[tokio::test]
