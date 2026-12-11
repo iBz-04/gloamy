@@ -42,7 +42,6 @@ pub mod hardware_memory_map;
 pub mod hardware_memory_read;
 pub mod http_request;
 pub mod image_info;
-#[cfg(target_os = "macos")]
 pub mod memory_forget;
 pub mod memory_recall;
 pub mod memory_store;
@@ -82,7 +81,6 @@ pub use hardware_memory_map::HardwareMemoryMapTool;
 pub use hardware_memory_read::HardwareMemoryReadTool;
 pub use http_request::HttpRequestTool;
 pub use image_info::ImageInfoTool;
-#[cfg(target_os = "macos")]
 pub use memory_forget::MemoryForgetTool;
 pub use memory_recall::MemoryRecallTool;
 pub use memory_store::MemoryStoreTool;
