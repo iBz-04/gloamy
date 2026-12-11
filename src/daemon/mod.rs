@@ -208,7 +208,9 @@ async fn run_heartbeat_worker(config: Config) -> Result<()> {
         }
 
         for task in tasks {
-            let prompt = format!("[Heartbeat Task] {task}");
+            let prompt = format!(
+                "[Heartbeat Task] {task}\nIf nothing needs the user's attention, reply with exactly {HEARTBEAT_QUIET_REPLY}."
+            );
             let temp = config.default_temperature;
             match crate::agent::run(
                 config.clone(),
@@ -223,17 +225,12 @@ async fn run_heartbeat_worker(config: Config) -> Result<()> {
             {
                 Ok(output) => {
                     crate::health::mark_component_ok("heartbeat");
-                    let announcement = if output.trim().is_empty() {
-                        "heartbeat task executed".to_string()
-                    } else {
-                        output
-                    };
+                    if is_quiet_heartbeat_reply(&output) {
+                        continue;
+                    }
                     if let Some((channel, target)) = &delivery {
                         if let Err(e) = crate::cron::scheduler::deliver_announcement(
-                            &config,
-                            channel,
-                            target,
-                            &announcement,
+                            &config, channel, target, &output,
                         )
                         .await
                         {
@@ -252,6 +249,15 @@ async fn run_heartbeat_worker(config: Config) -> Result<()> {
             }
         }
     }
+}
+
+/// The reply a heartbeat task gives when nothing needs the user's attention;
+/// such replies are not delivered.
+const HEARTBEAT_QUIET_REPLY: &str = "NOTHING_TO_REPORT";
+
+fn is_quiet_heartbeat_reply(output: &str) -> bool {
+    let output = output.trim();
+    output.is_empty() || output == HEARTBEAT_QUIET_REPLY
 }
 
 fn heartbeat_tasks_for_tick(
@@ -319,6 +325,14 @@ fn has_supervised_channels(config: &Config) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn quiet_heartbeat_replies_are_not_delivered() {
+        assert!(is_quiet_heartbeat_reply("  NOTHING_TO_REPORT\n"));
+        assert!(is_quiet_heartbeat_reply(""));
+        assert!(!is_quiet_heartbeat_reply("Meeting with Ali in 30 minutes"));
+    }
+
     use super::*;
     use tempfile::TempDir;
 
