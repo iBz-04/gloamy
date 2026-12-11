@@ -27,7 +27,7 @@ credential is not reused for fallback providers.
 | Canonical ID | Aliases | Local | Provider-specific env var(s) |
 |---|---|---:|---|
 | `openrouter` | — | No | `OPENROUTER_API_KEY` |
-| `anthropic` | — | No | `ANTHROPIC_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` |
+| `anthropic` | — | No | `ANTHROPIC_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, else the `ant auth login` profile |
 | `openai` | — | No | `OPENAI_API_KEY` |
 | `openai-codex` | `openai_codex`, `codex` | No | Gloamy OAuth profile (optional `OPENAI_API_KEY`) |
 | `codex-app-server` | — | No | Codex CLI ChatGPT OAuth account (no Gloamy API key) |
@@ -63,6 +63,13 @@ credential is not reused for fallback providers.
 | `vllm` | — | Yes | `VLLM_API_KEY` (optional) |
 | `osaurus` | — | Yes | `OSAURUS_API_KEY` (optional; defaults to `"osaurus"`) |
 | `nvidia` | `nvidia-nim`, `build.nvidia.com` | No | `NVIDIA_API_KEY` |
+
+### Anthropic Notes
+
+- With no key set, Gloamy runs `ant auth print-credentials --access-token` before each request and sends the token as a bearer token. Sign in once with `ant auth login` (`--no-browser` on a machine without a browser). `ant` refreshes the token itself.
+- Requests send no `temperature`: current Claude models answer it with a 400.
+- `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-fable-5-1` and `claude-fable-5-2` send `fallbacks: "default"`, so the API answers a safety refusal with another model.
+- Replies are capped at 16,000 tokens, because current models think before they answer.
 
 ### Vercel AI Gateway Notes
 
