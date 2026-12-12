@@ -216,7 +216,7 @@ async fn run_heartbeat_worker(config: Config) -> Result<()> {
                 config.clone(),
                 Some(prompt),
                 None,
-                None,
+                config.heartbeat.model.clone(),
                 temp,
                 vec![],
                 false,

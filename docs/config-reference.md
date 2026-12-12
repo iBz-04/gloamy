@@ -547,6 +547,19 @@ Notes:
   When enabled, a newer message from the same sender in the same chat cancels the in-flight request and preserves interrupted user context.
 - While `gloamy channel start` is running, updates to `default_provider`, `default_model`, `default_temperature`, `api_key`, `api_url`, and `reliability.*` are hot-applied from `config.toml` on the next inbound message.
 
+## `[heartbeat]`
+
+| Key | Default | Purpose |
+|---|---|---|
+| `enabled` | `false` | Run the tasks in `HEARTBEAT.md` periodically |
+| `interval_minutes` | `30` | Minutes between heartbeat runs |
+| `message` | unset | Fallback task when `HEARTBEAT.md` has no `- ` task lines |
+| `target` | unset | Channel to deliver heartbeat output to (for example `telegram`) |
+| `to` | unset | Recipient on `target` (required when `target` is set) |
+| `model` | unset | Model for heartbeat runs; unset uses `default_model`. Set a cheaper model for routine checks |
+
+A heartbeat run that finds nothing for the user replies `HEARTBEAT_OK`, and nothing is delivered.
+
 ## `[transcription]`
 
 Inbound voice transcription is configured under `transcription`.

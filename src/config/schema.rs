@@ -2832,6 +2832,10 @@ pub struct HeartbeatConfig {
     /// Optional delivery recipient/chat identifier (required when `target` is set).
     #[serde(default, alias = "recipient")]
     pub to: Option<String>,
+    /// Optional model for heartbeat runs, so routine checks can use a cheaper model
+    /// than `default_model`. Unset uses `default_model`.
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 impl Default for HeartbeatConfig {
@@ -2842,6 +2846,7 @@ impl Default for HeartbeatConfig {
             message: None,
             target: None,
             to: None,
+            model: None,
         }
     }
 }
@@ -4875,6 +4880,7 @@ mod tests {
         assert!(h.message.is_none());
         assert!(h.target.is_none());
         assert!(h.to.is_none());
+        assert!(h.model.is_none());
     }
 
     #[test]
@@ -5004,6 +5010,7 @@ default_temperature = 0.7
                 message: Some("Check London time".into()),
                 target: Some("telegram".into()),
                 to: Some("123456".into()),
+                model: Some("cheap-model".into()),
             },
             cron: CronConfig::default(),
             channels_config: ChannelsConfig {
@@ -5065,6 +5072,7 @@ default_temperature = 0.7
         );
         assert_eq!(parsed.heartbeat.target.as_deref(), Some("telegram"));
         assert_eq!(parsed.heartbeat.to.as_deref(), Some("123456"));
+        assert_eq!(parsed.heartbeat.model.as_deref(), Some("cheap-model"));
         assert!(parsed.channels_config.telegram.is_some());
         assert_eq!(
             parsed.channels_config.telegram.unwrap().bot_token,
