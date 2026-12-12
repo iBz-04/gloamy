@@ -32,6 +32,9 @@ const DEFAULT_MAX_TOOL_ITERATIONS: usize = 50;
 /// Safety bound for runtime-enforced continuation retries when the model tries
 /// to terminate while work is still unresolved.
 const MAX_RUNTIME_CONTINUATION_RETRIES: usize = 2;
+/// Rounds in a row in which every tool call repeats an earlier one before the turn ends.
+const MAX_DUPLICATE_ONLY_ROUNDS: usize = 2;
+const DUPLICATE_ONLY_NOTE: &str = "Every tool call you just made repeats a call already run in this turn, so none of them ran again; their results are above. Do not repeat them. If the task is done, reply with your final answer and no tool calls.";
 /// Maximum additional retries after a synthesized corrective guideline is injected.
 const MAX_PROMPT_EVOLUTION_RETRIES: usize = 1;
 /// Upper bound for persisted strategic prompt-evolution guidelines.
@@ -1534,6 +1537,17 @@ fn canonicalize_json_for_tool_signature(value: &serde_json::Value) -> serde_json
         ),
         _ => value.clone(),
     }
+}
+
+/// True when the round has tool calls and every one repeats a call already run this turn.
+fn is_duplicate_only_round(
+    calls: &[ParsedToolCall],
+    seen_signatures: &HashSet<(String, String)>,
+) -> bool {
+    !calls.is_empty()
+        && calls
+            .iter()
+            .all(|call| seen_signatures.contains(&tool_call_signature(&call.name, &call.arguments)))
 }
 
 fn tool_call_signature(name: &str, arguments: &serde_json::Value) -> (String, String) {
@@ -3275,6 +3289,8 @@ pub(crate) async fn run_tool_call_loop(
     let use_native_tools = provider.supports_native_tools() && !tool_specs.is_empty();
     let turn_id = Uuid::new_v4().to_string();
     let mut seen_tool_signatures: HashSet<(String, String)> = HashSet::new();
+    let mut duplicate_only_rounds = 0usize;
+    let mut last_reply_text = String::new();
     let mut repeated_failures = crate::agent::stuck::RepeatedFailures::default();
     let mut execution_checkpoint_note: Option<String> = None;
     let mut continuation_guard_note: Option<String> = None;
@@ -3547,6 +3563,41 @@ pub(crate) async fn run_tool_call_loop(
 
         if let Some(plan) = extract_task_plan(&response_text) {
             task_plan_note = Some(format!("## Task Plan\n\n{plan}"));
+        }
+
+        // A round that only repeats earlier calls does nothing. The first such round gets a
+        // note asking for the final answer; another one in a row ends the turn.
+        let duplicate_only = is_duplicate_only_round(&tool_calls, &seen_tool_signatures);
+        duplicate_only_rounds = if duplicate_only {
+            duplicate_only_rounds + 1
+        } else {
+            0
+        };
+        let (tool_calls, display_text) = if duplicate_only_rounds >= MAX_DUPLICATE_ONLY_ROUNDS {
+            runtime_trace::record_event(
+                "duplicate_only_rounds_ended_turn",
+                Some(channel_name),
+                Some(provider_name),
+                Some(model),
+                Some(&turn_id),
+                Some(true),
+                None,
+                serde_json::json!({ "iteration": iteration + 1, "rounds": duplicate_only_rounds }),
+            );
+            let text = if display_text.is_empty() {
+                last_reply_text.clone()
+            } else {
+                display_text
+            };
+            (Vec::new(), text)
+        } else {
+            if duplicate_only {
+                continuation_guard_note = Some(DUPLICATE_ONLY_NOTE.to_string());
+            }
+            (tool_calls, display_text)
+        };
+        if !display_text.is_empty() {
+            last_reply_text.clone_from(&display_text);
         }
 
         // ── Progress: LLM responded ─────────────────────────────
@@ -3856,7 +3907,7 @@ pub(crate) async fn run_tool_call_loop(
 
         // Print any text the LLM produced alongside tool calls (unless silent)
         if !silent && !display_text.is_empty() {
-            print!("{display_text}");
+            println!("{display_text}");
             let _ = std::io::stdout().flush();
         }
 
@@ -7844,6 +7895,33 @@ Let me check the result."#;
         let parsed: serde_json::Value = serde_json::from_str(result.as_deref().unwrap()).unwrap();
         assert_eq!(parsed["content"].as_str(), Some("answer"));
         assert!(parsed.get("reasoning_content").is_none());
+    }
+
+    #[test]
+    fn duplicate_only_round_needs_every_call_seen() {
+        let call = |name: &str, command: &str| ParsedToolCall {
+            name: name.into(),
+            arguments: serde_json::json!({ "command": command }),
+            tool_call_id: None,
+        };
+        let mut seen = HashSet::new();
+        seen.insert(tool_call_signature(
+            "shell",
+            &serde_json::json!({ "command": "gh issue view 1" }),
+        ));
+
+        assert!(is_duplicate_only_round(
+            &[call("shell", "gh issue view 1")],
+            &seen
+        ));
+        assert!(!is_duplicate_only_round(
+            &[
+                call("shell", "gh issue view 1"),
+                call("shell", "gh repo list")
+            ],
+            &seen
+        ));
+        assert!(!is_duplicate_only_round(&[], &seen));
     }
 
     #[test]
