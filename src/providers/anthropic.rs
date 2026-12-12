@@ -162,6 +162,28 @@ struct AnthropicUsage {
     input_tokens: Option<u64>,
     #[serde(default)]
     output_tokens: Option<u64>,
+    #[serde(default)]
+    cache_creation_input_tokens: Option<u64>,
+    #[serde(default)]
+    cache_read_input_tokens: Option<u64>,
+}
+
+impl AnthropicUsage {
+    /// Input tokens weighted by what they cost. `input_tokens` excludes cached prompt
+    /// tokens, which Anthropic bills at 1.25x the input price to write and 0.1x to read,
+    /// so counting only `input_tokens` hides most of the spend from cost tracking.
+    fn billed_input_tokens(&self) -> Option<u64> {
+        if self.input_tokens.is_none()
+            && self.cache_creation_input_tokens.is_none()
+            && self.cache_read_input_tokens.is_none()
+        {
+            return None;
+        }
+        let uncached = self.input_tokens.unwrap_or(0);
+        let written = self.cache_creation_input_tokens.unwrap_or(0);
+        let read = self.cache_read_input_tokens.unwrap_or(0);
+        Some(uncached + (written * 5).div_ceil(4) + read.div_ceil(10))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -419,7 +441,7 @@ impl AnthropicProvider {
         let mut tool_calls = Vec::new();
 
         let usage = response.usage.map(|u| TokenUsage {
-            input_tokens: u.input_tokens,
+            input_tokens: u.billed_input_tokens(),
             output_tokens: u.output_tokens,
         });
 
@@ -1378,6 +1400,22 @@ mod tests {
         );
 
         server_handle.abort();
+    }
+
+    #[test]
+    fn native_response_counts_cached_tokens_at_billed_weight() {
+        let json = r#"{
+            "content": [{"type": "text", "text": "Hello"}],
+            "usage": {"input_tokens": 2, "cache_creation_input_tokens": 400,
+                      "cache_read_input_tokens": 10000, "output_tokens": 75}
+        }"#;
+        let resp: NativeChatResponse = serde_json::from_str(json).unwrap();
+        let usage = AnthropicProvider::parse_native_response(resp)
+            .usage
+            .unwrap();
+        // 2 uncached + 400 written at 1.25x + 10000 read at 0.1x.
+        assert_eq!(usage.input_tokens, Some(2 + 500 + 1000));
+        assert_eq!(usage.output_tokens, Some(75));
     }
 
     #[test]
