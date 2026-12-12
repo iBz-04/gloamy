@@ -1628,9 +1628,17 @@ impl SecurityPolicy {
     /// - Blocks single `&` background chaining (`&&` remains supported)
     /// - Blocks shell redirections (`<`, `>`, `>>`) that can bypass path policy
     /// - Blocks dangerous arguments (e.g. `find -exec`, `git config`)
+    ///
+    /// With full autonomy and a `*` allowlist there is no allowlist for these
+    /// gates to protect, so any non-empty command is allowed. Risk gates in
+    /// `validate_command_execution` and `forbidden_path_argument` still apply.
     pub fn is_command_allowed(&self, command: &str) -> bool {
         if self.autonomy == AutonomyLevel::ReadOnly {
             return false;
+        }
+
+        if self.allows_any_command() {
+            return !command.trim().is_empty();
         }
 
         // Strip heredoc bodies before character-level checks so script content
@@ -1980,6 +1988,15 @@ impl SecurityPolicy {
             .store(true, Ordering::Relaxed);
     }
 
+    /// True for full autonomy with a `*` allowlist entry: every command name is allowed.
+    fn allows_any_command(&self) -> bool {
+        self.autonomy == AutonomyLevel::Full
+            && self
+                .allowed_commands_snapshot()
+                .iter()
+                .any(|allowed| strip_wrapping_quotes(allowed).trim() == "*")
+    }
+
     /// Snapshot the current runtime allowlist.
     pub fn allowed_commands_snapshot(&self) -> Vec<String> {
         if self
@@ -2271,6 +2288,45 @@ mod tests {
         let blocked = p.validate_command_execution("rm -rf /tmp/test", true);
         assert!(blocked.is_err());
         assert!(blocked.unwrap_err().contains("high-risk"));
+    }
+
+    #[test]
+    fn full_wildcard_policy_allows_shell_syntax() {
+        let p = SecurityPolicy {
+            autonomy: AutonomyLevel::Full,
+            allowed_commands: vec!["*".into()],
+            ..SecurityPolicy::default()
+        };
+
+        assert!(p.is_command_allowed("tapo schema 2>&1 | head -60; echo ---"));
+        assert!(p.is_command_allowed("echo \"$(date)\" > out.txt"));
+        assert!(p.is_command_allowed("git config user.name gloamy_bot"));
+        assert!(p.is_command_allowed("sleep 5 &"));
+        assert!(!p.is_command_allowed("   "));
+
+        // Forbidden paths still apply, including redirection targets.
+        assert!(p.forbidden_path_argument("cat ~/.ssh/id_ed25519").is_some());
+        assert!(p
+            .forbidden_path_argument("echo x > ~/.ssh/config")
+            .is_some());
+    }
+
+    #[test]
+    fn shell_syntax_gates_stay_without_full_autonomy_or_wildcard() {
+        let supervised_wildcard = SecurityPolicy {
+            allowed_commands: vec!["*".into()],
+            ..SecurityPolicy::default()
+        };
+        assert!(!supervised_wildcard.is_command_allowed("echo hi > out.txt"));
+
+        let full_allowlist = SecurityPolicy {
+            autonomy: AutonomyLevel::Full,
+            allowed_commands: vec!["echo".into(), "git".into()],
+            ..SecurityPolicy::default()
+        };
+        assert!(!full_allowlist.is_command_allowed("echo $(rm -rf /)"));
+        assert!(!full_allowlist.is_command_allowed("git config core.editor vim"));
+        assert!(!full_allowlist.is_command_allowed("python3 --version"));
     }
 
     #[test]

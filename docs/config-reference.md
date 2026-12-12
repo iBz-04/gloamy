@@ -387,6 +387,7 @@ Notes:
 - `allowed_commands` is hot-reloadable at runtime through the security policy, so config reloads can tighten or widen shell access without restarting the daemon.
 - Shell separator/operator parsing is quote-aware. Characters like `;` inside quoted arguments are treated as literals, not command separators.
 - Unquoted shell chaining/operators are still enforced by policy checks (`;`, `|`, `&&`, `||`, background chaining, and redirects).
+- Exception: with `level = "full"` and `"*"` in `allowed_commands`, there is no allowlist to protect, so redirects, `$(...)`, `$VAR`, background `&` and argument checks such as `git config` are not blocked. Risk gates (`block_high_risk_commands`) and `forbidden_paths` still apply, but a path built from variables or `$(...)` is not resolved, so treat `forbidden_paths` as a guard against mistakes, not a boundary; run the agent as an OS user that cannot reach what must stay private.
 
 ```toml
 [autonomy]
