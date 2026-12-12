@@ -53,6 +53,9 @@ const PROMPT_EVOLUTION_STATE_FILE: &str = "memories/strategic/state.json";
 /// Minimum user-message length (in chars) for auto-save to memory.
 /// Matches the channel-side constant in `channels/mod.rs`.
 const AUTOSAVE_MIN_MESSAGE_CHARS: usize = 20;
+/// Prefixes of prompts written by gloamy's own schedulers (heartbeat, cron, PR reviews).
+/// They repeat on every run, so saving them as memories only crowds out real ones.
+const SCHEDULED_PROMPT_PREFIXES: [&str; 3] = ["[Heartbeat Task]", "[cron:", "[pr-review]"];
 
 static SENSITIVE_KEY_PATTERNS: LazyLock<RegexSet> = LazyLock::new(|| {
     RegexSet::new([
@@ -1320,6 +1323,14 @@ fn tools_to_openai_format(tools_registry: &[Box<dyn Tool>]) -> Vec<serde_json::V
             })
         })
         .collect()
+}
+
+/// Saves real user messages; skips short ones and prompts from gloamy's own schedulers.
+fn should_autosave_user_message(message: &str) -> bool {
+    message.chars().count() >= AUTOSAVE_MIN_MESSAGE_CHARS
+        && !SCHEDULED_PROMPT_PREFIXES
+            .iter()
+            .any(|prefix| message.starts_with(prefix))
 }
 
 fn autosave_memory_key(prefix: &str) -> String {
@@ -4818,7 +4829,7 @@ pub async fn run(
 
     if let Some(msg) = message {
         // Auto-save user message to memory (skip short/trivial messages)
-        if config.memory.auto_save && msg.chars().count() >= AUTOSAVE_MIN_MESSAGE_CHARS {
+        if config.memory.auto_save && should_autosave_user_message(&msg) {
             let user_key = autosave_memory_key("user_msg");
             let _ = mem
                 .store(&user_key, &msg, MemoryCategory::Conversation, None)
@@ -4955,7 +4966,7 @@ pub async fn run(
             }
 
             // Auto-save conversation turns (skip short/trivial messages)
-            if config.memory.auto_save && user_input.chars().count() >= AUTOSAVE_MIN_MESSAGE_CHARS {
+            if config.memory.auto_save && should_autosave_user_message(&user_input) {
                 let user_key = autosave_memory_key("user_msg");
                 let _ = mem
                     .store(&user_key, &user_input, MemoryCategory::Conversation, None)
@@ -7000,6 +7011,23 @@ Tail"#;
         assert!(history[1].content.contains("Compaction summary"));
         assert!(history[2].content.contains("recent 1"));
         assert!(history[3].content.contains("recent 2"));
+    }
+
+    #[test]
+    fn autosave_skips_scheduled_prompts_and_short_messages() {
+        assert!(should_autosave_user_message(
+            "Remind me to call the bank tomorrow"
+        ));
+        assert!(!should_autosave_user_message("ok thanks"));
+        assert!(!should_autosave_user_message(
+            "[Heartbeat Task] Check Gmail for unread mail"
+        ));
+        assert!(!should_autosave_user_message(
+            "[cron:abc morning-brief] Morning brief please"
+        ));
+        assert!(!should_autosave_user_message(
+            "[pr-review] A review of pull request was requested"
+        ));
     }
 
     #[test]
