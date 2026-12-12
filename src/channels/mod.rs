@@ -4456,7 +4456,10 @@ mod tests {
             if has_tool_results {
                 Ok("BTC is currently around $65,000 based on latest tool output.".to_string())
             } else {
-                Ok(tool_call_payload())
+                // A new `round` each time: identical repeated calls end the turn early.
+                Ok(format!(
+                    "<tool_call>\n{{\"name\":\"mock_price\",\"arguments\":{{\"symbol\":\"BTC\",\"round\":{completed_iterations}}}}}\n</tool_call>"
+                ))
             }
         }
     }
