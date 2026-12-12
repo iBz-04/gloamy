@@ -557,6 +557,17 @@ fn completion_integrity_instructions() -> &'static str {
      - If a required step failed or was blocked, explicitly say the task is incomplete, name the blocker, and state the next concrete action."
 }
 
+/// Prefixes a user message with the local time it is being answered at.
+fn with_current_time<Tz: chrono::TimeZone>(content: &str, now: chrono::DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    format!(
+        "[Current time: {}]\n{content}",
+        now.format("%A %Y-%m-%d %H:%M (UTC%:z)")
+    )
+}
+
 fn build_channel_system_prompt(
     base_prompt: &str,
     channel_name: &str,
@@ -1906,6 +1917,14 @@ async fn process_channel_message(
         }
     }
 
+    // The system prompt is built once per daemon start, so give the model the
+    // real time with each message. Only this request sees it; stored history does not.
+    if let Some(last_turn) = prior_turns.last_mut() {
+        if last_turn.role == "user" {
+            last_turn.content = with_current_time(&last_turn.content, chrono::Local::now());
+        }
+    }
+
     let system_prompt =
         build_channel_system_prompt(ctx.system_prompt.as_str(), &msg.channel, &msg.reply_target);
     let mut history = vec![ChatMessage::system(system_prompt)];
@@ -2834,10 +2853,12 @@ pub fn build_system_prompt_with_mode(
     }
 
     // ── 6. Date & Time ──────────────────────────────────────────
+    // Built once per daemon start, so this time goes stale. Channel messages
+    // carry the real current time (see `with_current_time`).
     let now = chrono::Local::now();
     let _ = writeln!(
         prompt,
-        "## Current Date & Time\n\n{} ({})\n",
+        "## Current Date & Time\n\n{} ({}) when this prompt was built. If the latest user message starts with a `[Current time: ...]` line, that is the current time.\n",
         now.format("%Y-%m-%d %H:%M:%S"),
         now.format("%Z")
     );
@@ -4456,10 +4477,7 @@ mod tests {
             if has_tool_results {
                 Ok("BTC is currently around $65,000 based on latest tool output.".to_string())
             } else {
-                // A new `round` each time: identical repeated calls end the turn early.
-                Ok(format!(
-                    "<tool_call>\n{{\"name\":\"mock_price\",\"arguments\":{{\"symbol\":\"BTC\",\"round\":{completed_iterations}}}}}\n</tool_call>"
-                ))
+                Ok(tool_call_payload())
             }
         }
     }
@@ -4559,7 +4577,10 @@ BTC is currently around $65,000 based on latest tool output."#
                     "Completed after {completed_iterations} tool iterations."
                 ))
             } else {
-                Ok(tool_call_payload())
+                // A new `round` each time: identical repeated calls end the turn early.
+                Ok(format!(
+                    "<tool_call>\n{{\"name\":\"mock_price\",\"arguments\":{{\"symbol\":\"BTC\",\"round\":{completed_iterations}}}}}\n</tool_call>"
+                ))
             }
         }
     }
@@ -6174,6 +6195,16 @@ BTC is currently around $65,000 based on latest tool output."#
             "BOOTSTRAP.md should appear when present"
         );
         assert!(prompt2.contains("First run"));
+    }
+
+    #[test]
+    fn with_current_time_prefixes_local_time() {
+        let istanbul = chrono::FixedOffset::east_opt(3 * 3600).unwrap();
+        let now = chrono::TimeZone::with_ymd_and_hms(&istanbul, 2026, 12, 12, 5, 7, 0).unwrap();
+        assert_eq!(
+            with_current_time("remind me tomorrow at 10", now),
+            "[Current time: Saturday 2026-12-12 05:07 (UTC+03:00)]\nremind me tomorrow at 10"
+        );
     }
 
     #[test]
