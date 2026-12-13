@@ -225,6 +225,8 @@ struct ChannelRuntimeContext {
     tools_registry: Arc<Vec<Box<dyn Tool>>>,
     observer: Arc<dyn Observer>,
     system_prompt: Arc<String>,
+    /// Per-file limit used when the workspace files are re-read for each message.
+    bootstrap_max_chars: usize,
     model: Arc<String>,
     temperature: f64,
     auto_save_memory: bool,
@@ -566,6 +568,31 @@ where
         "[Current time: {}]\n{content}",
         now.format("%A %Y-%m-%d %H:%M (UTC%:z)")
     )
+}
+
+/// Re-reads the workspace files in the prompt's Project Context section, so that
+/// edits to them, the agent's own included (such as notes it adds to USER.md), apply
+/// from the next message instead of after a daemon restart. A prompt without an
+/// OpenClaw Project Context section is returned unchanged.
+fn with_fresh_workspace_files(
+    prompt: &str,
+    workspace_dir: &std::path::Path,
+    max_chars_per_file: usize,
+) -> String {
+    const START: &str = "## Project Context\n\n";
+    const END: &str = "## Current Date & Time";
+    let Some(body_start) = prompt.find(START).map(|start| start + START.len()) else {
+        return prompt.to_string();
+    };
+    let Some(end) = prompt[body_start..].find(END).map(|end| body_start + end) else {
+        return prompt.to_string();
+    };
+    if !prompt[body_start..].starts_with(OPENCLAW_CONTEXT_INTRO) {
+        return prompt.to_string();
+    }
+    let mut block = String::new();
+    load_openclaw_bootstrap_files(&mut block, workspace_dir, max_chars_per_file);
+    format!("{}{block}{}", &prompt[..body_start], &prompt[end..])
 }
 
 fn build_channel_system_prompt(
@@ -1925,8 +1952,12 @@ async fn process_channel_message(
         }
     }
 
-    let system_prompt =
-        build_channel_system_prompt(ctx.system_prompt.as_str(), &msg.channel, &msg.reply_target);
+    let base_prompt = with_fresh_workspace_files(
+        ctx.system_prompt.as_str(),
+        ctx.workspace_dir.as_path(),
+        ctx.bootstrap_max_chars,
+    );
+    let system_prompt = build_channel_system_prompt(&base_prompt, &msg.channel, &msg.reply_target);
     let mut history = vec![ChatMessage::system(system_prompt)];
     history.extend(prior_turns);
     persist_task_snapshot(
@@ -2670,14 +2701,14 @@ async fn run_message_dispatch_loop(
 }
 
 /// Load OpenClaw format bootstrap files into the prompt.
+const OPENCLAW_CONTEXT_INTRO: &str = "The following workspace files define your identity, behavior, and context. They are ALREADY injected below—do NOT suggest reading them with file_read.\n\n";
+
 fn load_openclaw_bootstrap_files(
     prompt: &mut String,
     workspace_dir: &std::path::Path,
     max_chars_per_file: usize,
 ) {
-    prompt.push_str(
-        "The following workspace files define your identity, behavior, and context. They are ALREADY injected below—do NOT suggest reading them with file_read.\n\n",
-    );
+    prompt.push_str(OPENCLAW_CONTEXT_INTRO);
 
     let bootstrap_files = ["AGENTS.md", "SOUL.md", "TOOLS.md", "IDENTITY.md", "USER.md"];
 
@@ -3597,6 +3628,7 @@ async fn start_channels_internal(config: Config, run_scheduler: bool) -> Result<
         tools_registry: Arc::clone(&tools_registry),
         observer,
         system_prompt: Arc::new(system_prompt),
+        bootstrap_max_chars: bootstrap_max_chars.unwrap_or(BOOTSTRAP_MAX_CHARS),
         model: Arc::new(model.clone()),
         temperature,
         auto_save_memory: config.memory.auto_save,
@@ -3969,6 +4001,7 @@ mod tests {
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("system".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -4020,6 +4053,7 @@ mod tests {
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("system".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -4074,6 +4108,7 @@ mod tests {
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("system".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -4122,6 +4157,7 @@ mod tests {
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("system".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -4414,6 +4450,7 @@ mod tests {
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -4744,6 +4781,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![Box::new(MockPriceTool)]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -4805,6 +4843,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![Box::new(MockPriceTool)]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5007,6 +5046,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![Box::new(MockPriceTool)]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5068,6 +5108,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![Box::new(MockPriceTool)]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5138,6 +5179,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("default-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5229,6 +5271,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("default-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5302,6 +5345,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("default-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5388,6 +5432,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("startup-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5464,6 +5509,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![Box::new(MockPriceTool)]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5526,6 +5572,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![Box::new(MockPriceTool)]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5699,6 +5746,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5781,6 +5829,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5875,6 +5924,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5951,6 +6001,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -6015,6 +6066,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -6068,6 +6120,39 @@ BTC is currently around $65,000 based on latest tool output."#
         let removed = channel_impl.reactions_removed.lock().await;
         assert_eq!(removed.len(), 1, "eyes reaction should be removed once");
         assert_eq!(removed[0].2, "\u{1F440}");
+    }
+
+    #[test]
+    fn fresh_workspace_files_replace_only_the_project_context() {
+        let ws = make_workspace();
+        let tools = vec![("shell", "Run commands")];
+        let prompt = build_system_prompt(ws.path(), "test-model", &tools, &[], None, None);
+        std::fs::write(ws.path().join("USER.md"), "# User\nPrefers tea now.").unwrap();
+
+        let fresh = with_fresh_workspace_files(&prompt, ws.path(), BOOTSTRAP_MAX_CHARS);
+
+        assert!(fresh.contains("Prefers tea now."));
+        assert!(!fresh.contains("Name: Test User"));
+        assert!(fresh.contains("Be helpful."));
+        let (before, _) = prompt.split_once("## Project Context").unwrap();
+        assert!(fresh.starts_with(before));
+        let (_, after) = prompt.split_once("## Current Date & Time").unwrap();
+        assert!(fresh.ends_with(after));
+    }
+
+    #[test]
+    fn fresh_workspace_files_leave_other_prompts_alone() {
+        let ws = make_workspace();
+        for prompt in [
+            "",
+            "custom prompt",
+            "## Project Context\n\nAIEOS identity\n",
+        ] {
+            assert_eq!(
+                with_fresh_workspace_files(prompt, ws.path(), BOOTSTRAP_MAX_CHARS),
+                prompt
+            );
+        }
     }
 
     #[test]
@@ -6548,6 +6633,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -6635,6 +6721,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -6722,6 +6809,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -7273,6 +7361,7 @@ This is an example JSON object for profile settings."#;
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("You are a helpful intern.".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -7341,6 +7430,7 @@ This is an example JSON object for profile settings."#;
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("You are a helpful intern.".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
