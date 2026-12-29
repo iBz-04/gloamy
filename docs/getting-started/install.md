@@ -1,18 +1,34 @@
-# One-Click Bootstrap
+# Install Gloamy
 
-This page defines the fastest supported path to install and initialize Gloamy.
+## One line (recommended)
 
-Last verified: **February 20, 2026**.
-
-## Option 0: Homebrew (macOS/Linuxbrew)
+Mac (Apple silicon) and Linux:
 
 ```bash
-brew install gloamy
+curl -fsSL https://gloamy.antinet.co/install.sh | sh
 ```
 
-## Option 0.5: crates.io
+Windows, in PowerShell:
 
-Install directly from [crates.io](https://crates.io/crates/gloamy):
+```powershell
+irm https://gloamy.antinet.co/install.ps1 | iex
+```
+
+This downloads the latest release, checks it against its checksum, and installs it for your user only. It needs no password and no Rust. Run it again to update.
+
+| Setting | What it does |
+|---|---|
+| `GLOAMY_VERSION=1.0.0` | Installs one version instead of the latest |
+| `GLOAMY_INSTALL_DIR=/path` | Installs somewhere other than `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\gloamy`) |
+| `GLOAMY_NO_MODIFY_PATH=1` | Leaves your PATH alone |
+
+Put a setting before `sh`, for example `curl -fsSL https://gloamy.antinet.co/install.sh | GLOAMY_VERSION=1.0.0 sh`. To read the script first, open the address in a browser.
+
+Intel Macs and Alpine Linux have no download. Use crates.io or [Docker](#containerized-onboarding-docker) there.
+
+## crates.io
+
+With Rust 1.89 or newer, install from [crates.io](https://crates.io/crates/gloamy):
 
 ```bash
 cargo install gloamy --locked
@@ -24,7 +40,7 @@ Then run onboarding:
 gloamy onboard --interactive
 ```
 
-## Option A (Recommended): Clone + local script
+## Option A: Clone + local script
 
 ```bash
 git clone https://github.com/antinet-ai/gloamy.git
@@ -80,21 +96,13 @@ Notes:
 - `--prebuilt-only` disables source fallback.
 - `--force-source-build` disables pre-built flow entirely.
 
-## Option B: Remote one-liner
+## Option B: Remote bootstrap
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/antinet-ai/gloamy/main/scripts/bootstrap.sh | bash
 ```
 
 For high-security environments, prefer Option A so you can review the script before execution.
-
-Legacy compatibility:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/antinet-ai/gloamy/main/scripts/install.sh | bash
-```
-
-This legacy endpoint prefers forwarding to `scripts/bootstrap.sh` and falls back to legacy source install if unavailable in that revision.
 
 If you run Option B outside a repository checkout, the bootstrap script automatically clones a temporary workspace, builds, installs, and then cleans it up.
 
