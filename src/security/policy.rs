@@ -176,8 +176,24 @@ impl Default for SecurityPolicy {
     }
 }
 
+/// The user's home folder. Windows sets `USERPROFILE` and usually no `HOME`.
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .find(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Whether `path` is `folder` or lies inside it, ignoring case where the file system
+/// usually does, so `~/.SSH` does not get around a block on `~/.ssh`.
+fn is_inside(path: &Path, folder: &Path) -> bool {
+    if cfg!(any(windows, target_os = "macos")) {
+        let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        lower(path).starts_with(lower(folder))
+    } else {
+        path.starts_with(folder)
+    }
 }
 
 /// Env vars permitted in `$VAR` / `"$VAR/..."` patterns for shell policy checks.
@@ -1861,7 +1877,7 @@ impl SecurityPolicy {
         // Block forbidden paths using path-component-aware matching
         for forbidden in &self.forbidden_paths {
             let forbidden_path = expand_user_path(forbidden);
-            if expanded_path.starts_with(forbidden_path) {
+            if is_inside(&expanded_path, &forbidden_path) {
                 return false;
             }
         }
@@ -1896,7 +1912,7 @@ impl SecurityPolicy {
         // prevent symlink escapes and sensitive directory access.
         for forbidden in &self.forbidden_paths {
             let forbidden_path = expand_user_path(forbidden);
-            if resolved.starts_with(&forbidden_path) {
+            if is_inside(resolved, &forbidden_path) {
                 return false;
             }
         }
@@ -2568,11 +2584,7 @@ mod tests {
         let workspace = PathBuf::from("/tmp/test-workspace");
         let policy = SecurityPolicy::from_config(&autonomy_config, &workspace);
 
-        let expected_home_root = if let Some(home) = std::env::var_os("HOME") {
-            PathBuf::from(home).join("Desktop")
-        } else {
-            PathBuf::from("~/Desktop")
-        };
+        let expected_home_root = home_dir().expect("a home folder").join("Desktop");
 
         assert_eq!(policy.allowed_roots[0], expected_home_root);
         assert_eq!(policy.allowed_roots[1], workspace.join("shared-data"));
@@ -2932,6 +2944,23 @@ mod tests {
         assert!(!is_rooted_path(Path::new("src/main.rs")));
         assert!(!is_rooted_path(Path::new("./src")));
         assert!(!is_rooted_path(Path::new("")));
+    }
+
+    #[test]
+    fn default_policy_blocks_credential_folders_in_the_home_folder() {
+        let p = SecurityPolicy::from_config(
+            &crate::config::AutonomyConfig::default(),
+            Path::new("workspace"),
+        );
+        assert!(home_dir().is_some(), "without it the blocks do nothing");
+        for folder in [".ssh", ".gnupg", ".aws"] {
+            assert!(!p.is_path_allowed(&format!("~/{folder}/key")), "{folder}");
+        }
+        assert!(p.is_path_allowed("~/notes.txt"));
+        assert_eq!(
+            p.is_path_allowed("~/.SSH/key"),
+            cfg!(not(any(windows, target_os = "macos"))),
+        );
     }
 
     #[cfg(windows)]
