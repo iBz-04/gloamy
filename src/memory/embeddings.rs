@@ -165,6 +165,12 @@ impl EmbeddingProvider for OpenAiEmbedding {
 
 // ── Factory ──────────────────────────────────────────────────
 
+/// The main key is often another provider's; then the key comes from the environment.
+pub(crate) fn trustedrouter_key(main_key: Option<&str>) -> Option<String> {
+    let main_key = main_key.filter(|key| crate::providers::key_fits_provider("trustedrouter", key));
+    crate::providers::resolve_provider_credential("trustedrouter", main_key)
+}
+
 pub fn create_embedding_provider(
     provider: &str,
     api_key: Option<&str>,
@@ -192,10 +198,10 @@ pub fn create_embedding_provider(
             ))
         }
         "trustedrouter" => {
-            let key = api_key.unwrap_or("");
+            let key = trustedrouter_key(api_key).unwrap_or_default();
             Box::new(OpenAiEmbedding::new(
                 "https://api.trustedrouter.com/v1",
-                key,
+                &key,
                 model,
                 dims,
             ))

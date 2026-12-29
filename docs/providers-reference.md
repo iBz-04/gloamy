@@ -22,9 +22,12 @@ For resilient fallback chains (`reliability.fallback_providers`), each fallback
 provider resolves credentials independently. The primary provider's explicit
 credential is not reused for fallback providers.
 
-TrustedRouter keys (`sk-tr-...`) are only sent to `trustedrouter`, to a `custom:` URL, or
-to an `api_url` at `api.trustedrouter.com`, and `trustedrouter` ignores keys of other
-providers. The same holds for memory embeddings and speech replies.
+A TrustedRouter key (`sk-tr-...`) in `api_key`, `GLOAMY_API_KEY` or `API_KEY` is only sent to
+`trustedrouter`, to a `custom:` URL, or to an `api_url` at `api.trustedrouter.com` for the
+providers that use `api_url`. `trustedrouter` ignores other providers' keys in those three
+places. Memory embeddings and speech replies treat the main `api_key` the same way.
+Provider-specific variables such as `OPENAI_API_KEY`, and the speech settings `tts.api_key`
+and `TTS_API_KEY`, are used as they are.
 
 ## Provider Catalog
 

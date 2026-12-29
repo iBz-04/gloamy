@@ -177,7 +177,11 @@ pub fn all_integrations() -> Vec<IntegrationEntry> {
             description: "Many models, 1 API key",
             category: IntegrationCategory::AiModel,
             status_fn: |c| {
-                if c.default_provider.as_deref() == Some("trustedrouter") && c.api_key.is_some() {
+                if c.default_provider.as_deref() == Some("trustedrouter")
+                    && c.api_key.as_deref().is_some_and(|key| {
+                        crate::providers::key_fits_provider("trustedrouter", key)
+                    })
+                {
                     IntegrationStatus::Active
                 } else {
                     IntegrationStatus::Available
@@ -962,6 +966,21 @@ mod tests {
             ai_count >= 5,
             "Expected 5+ AI model integrations, got {ai_count}"
         );
+    }
+
+    #[test]
+    fn trustedrouter_is_active_only_with_a_key_it_can_use() {
+        let entries = all_integrations();
+        let entry = entries.iter().find(|e| e.name == "TrustedRouter").unwrap();
+        for (key, active) in [("sk-tr-key", true), ("sk-or-key", false)] {
+            let config = Config {
+                default_provider: Some("trustedrouter".to_string()),
+                api_key: Some(key.to_string()),
+                ..Config::default()
+            };
+            let status = (entry.status_fn)(&config);
+            assert_eq!(matches!(status, IntegrationStatus::Active), active, "{key}");
+        }
     }
 
     #[test]

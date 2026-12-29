@@ -801,12 +801,25 @@ pub(crate) fn key_fits_url(url: &str, key: &str) -> bool {
     is_trustedrouter_key(key) == is_trustedrouter_url
 }
 
-/// `api_key` if provider `name`, optionally pointed at `api_url`, may use it.
-fn usable_key<'a>(name: &str, api_key: Option<&'a str>, api_url: Option<&str>) -> Option<&'a str> {
-    api_key.filter(|key| {
-        key_fits_provider(name, key)
-            || (is_trustedrouter_key(key) && api_url.is_some_and(|url| key_fits_url(url, key)))
-    })
+/// Whether provider `name` sends its requests to a configured `api_url`. The others ignore it.
+fn uses_api_url(name: &str) -> bool {
+    match name {
+        "openai" | "ollama" | "llamacpp" | "llama.cpp" | "sglang" | "vllm" | "osaurus" => true,
+        // An environment variable outranks `api_url` here.
+        "openai-codex" | "openai_codex" | "codex" => {
+            std::env::var(openai_codex::CODEX_BASE_URL_ENV)
+                .map_or(true, |value| value.trim().is_empty())
+        }
+        name => is_qwen_oauth_alias(name),
+    }
+}
+
+/// Whether provider `name`, optionally pointed at `api_url`, may use `key`.
+fn is_usable_key(name: &str, key: &str, api_url: Option<&str>) -> bool {
+    key_fits_provider(name, key)
+        || (is_trustedrouter_key(key)
+            && uses_api_url(name)
+            && api_url.is_some_and(|url| key_fits_url(url, key)))
 }
 
 /// Resolve API key for a provider from config and environment variables.
@@ -822,7 +835,19 @@ fn usable_key<'a>(name: &str, api_key: Option<&'a str>, api_url: Option<&str>) -
 /// For MiniMax, OAuth mode supports `api_key = "minimax-oauth"`, resolving credentials from
 /// `MINIMAX_OAUTH_TOKEN` first, then `MINIMAX_API_KEY`, and finally
 /// `MINIMAX_OAUTH_REFRESH_TOKEN` (automatic access-token refresh).
-fn resolve_provider_credential(name: &str, credential_override: Option<&str>) -> Option<String> {
+pub(crate) fn resolve_provider_credential(
+    name: &str,
+    credential_override: Option<&str>,
+) -> Option<String> {
+    resolve_provider_credential_for_url(name, credential_override, None)
+}
+
+/// [`resolve_provider_credential`] for a provider that may be pointed at `api_url`.
+fn resolve_provider_credential_for_url(
+    name: &str,
+    credential_override: Option<&str>,
+    api_url: Option<&str>,
+) -> Option<String> {
     let mut minimax_oauth_placeholder_requested = false;
 
     if let Some(raw_override) = credential_override {
@@ -908,7 +933,7 @@ fn resolve_provider_credential(name: &str, credential_override: Option<&str>) ->
     for env_var in ["GLOAMY_API_KEY", "API_KEY"] {
         if let Ok(value) = std::env::var(env_var) {
             let value = value.trim();
-            if !value.is_empty() && key_fits_provider(name, value) {
+            if !value.is_empty() && is_usable_key(name, value, api_url) {
                 return Some(value.to_string());
             }
         }
@@ -1001,7 +1026,7 @@ fn create_provider_with_url_and_options(
         return Ok(Box::new(codex_app_server::CodexAppServerProvider::new()));
     }
 
-    let api_key = usable_key(name, api_key, api_url);
+    let api_key = api_key.filter(|key| is_usable_key(name, key, api_url));
     let qwen_oauth_context = is_qwen_oauth_alias(name).then(|| resolve_qwen_oauth_context(api_key));
 
     // Resolve credential and break static-analysis taint chain from the
@@ -1010,7 +1035,7 @@ fn create_provider_with_url_and_options(
     let resolved_credential = if let Some(context) = qwen_oauth_context.as_ref() {
         context.credential.clone()
     } else {
-        resolve_provider_credential(name, api_key)
+        resolve_provider_credential_for_url(name, api_key, api_url)
     }
     .map(|v| String::from_utf8(v.into_bytes()).unwrap_or_default());
     #[allow(clippy::option_as_ref_deref)]
@@ -2421,11 +2446,28 @@ mod tests {
     }
 
     #[test]
+    fn trustedrouter_embeddings_use_the_env_key_beside_another_providers_main_key() {
+        use crate::memory::embeddings::trustedrouter_key;
+
+        let _env_lock = env_lock();
+        let _own_guard = EnvGuard::set("TRUSTEDROUTER_API_KEY", Some("sk-tr-env-key"));
+
+        for (main_key, expected) in [
+            (Some("openrouter-config-key"), "sk-tr-env-key"),
+            (None, "sk-tr-env-key"),
+            (Some("sk-tr-config-key"), "sk-tr-config-key"),
+        ] {
+            assert_eq!(trustedrouter_key(main_key).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
     fn trustedrouter_and_other_providers_do_not_share_keys() {
         let _env_lock = env_lock();
         let _unset = [
             "TRUSTEDROUTER_API_KEY",
             "OPENAI_API_KEY",
+            "OPENROUTER_API_KEY",
             "GLOAMY_API_KEY",
             "API_KEY",
         ]
@@ -2452,13 +2494,35 @@ mod tests {
         ));
 
         // `openai` with an `api_url` at TrustedRouter keeps the key, at any other host it does not.
-        let key = Some("sk-tr-config-key");
+        let key = "sk-tr-config-key";
         for (url, expected) in [
-            ("https://API.trustedrouter.com/v1", key),
-            ("https://api.trustedrouter.com.example.com/v1", None),
-            ("https://api.openai.com/v1", None),
+            ("https://API.trustedrouter.com/v1", true),
+            ("https://api.trustedrouter.com.example.com/v1", false),
+            ("https://api.openai.com/v1", false),
         ] {
-            assert_eq!(usable_key("openai", key, Some(url)), expected, "{url}");
+            assert_eq!(is_usable_key("openai", key, Some(url)), expected, "{url}");
+        }
+
+        // These send their requests to their own host whatever `api_url` says.
+        let trustedrouter_url = Some("https://api.trustedrouter.com/v1");
+        for name in ["openrouter", "anthropic", "groq", "gemini", "lmstudio"] {
+            assert!(!is_usable_key(name, key, trustedrouter_url), "{name}");
+        }
+
+        // The generic variables follow the same rule.
+        {
+            let _generic = EnvGuard::set("GLOAMY_API_KEY", Some(key));
+            for (name, api_url, expected) in [
+                ("openai", trustedrouter_url, Some(key)),
+                ("openai", None, None),
+                ("openrouter", trustedrouter_url, None),
+            ] {
+                assert_eq!(
+                    resolve_provider_credential_for_url(name, None, api_url).as_deref(),
+                    expected,
+                    "{name}"
+                );
+            }
         }
 
         let _generic = EnvGuard::set("GLOAMY_API_KEY", Some("generic-key"));
