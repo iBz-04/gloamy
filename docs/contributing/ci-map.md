@@ -8,8 +8,8 @@ This document explains what each current GitHub workflow does, when it runs, and
 ### Merge-Blocking
 
 - `.github/workflows/ci.yml` (`CI`)
-  - Trigger: pull requests targeting `main`
-  - Purpose: run tests (`cargo nextest`) and release-mode builds for primary targets
+  - Trigger: pull requests targeting `main`, and pushes to `main`
+  - Purpose: run tests on Linux and Windows and build the Linux release. Mac tests run after merge, because Mac machines can queue for a long time
   - Merge gate: this is the primary PR quality gate
 
 ### Non-Blocking but Important
@@ -33,7 +33,7 @@ This document explains what each current GitHub workflow does, when it runs, and
 
 ## Trigger Map
 
-- `CI`: PRs to `main`
+- `CI`: PRs to `main`, pushes to `main`
 - `CI Full Matrix`: manual dispatch
 - `Beta Release`: pushes to `master`
 - `Promote Release`: manual dispatch with `version` input
