@@ -227,6 +227,8 @@ jobs:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           TAG: ${{ needs.validate.outputs.tag }}
         run: |
+          # The digests are meant to split into separate arguments.
+          # shellcheck disable=SC2046
           docker buildx imagetools create \
             -t "${IMAGE}:${TAG}" -t "${IMAGE}:latest" \
             $(printf "${IMAGE}@sha256:%s " *)
