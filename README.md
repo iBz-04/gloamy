@@ -36,9 +36,6 @@ Keep it running in the background:
 gloamy service install && gloamy service start
 ```
 
-Docker, prebuilt binaries and a one-line bootstrap are in the [install guide](docs/getting-started/install.md).
-
-
 
 ## Documentation
 
