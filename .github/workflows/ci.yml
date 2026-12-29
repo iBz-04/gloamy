@@ -37,6 +37,23 @@ jobs:
       - name: Run tests
         run: cargo test --locked --no-fail-fast
 
+  minimum-rust:
+    name: Minimum Rust version
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the version promised in Cargo.toml
+        id: rust
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check that it compiles
+        run: cargo check --locked
+
   build:
     name: Build x86_64-unknown-linux-gnu
     runs-on: ubuntu-latest
