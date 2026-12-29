@@ -634,7 +634,11 @@ async fn run_quick_setup_with_home(
     println!(
         "  {} Gateway:    {}",
         style("✓").green().bold(),
-        style("pairing required (127.0.0.1:8080)").green()
+        style(format!(
+            "pairing required ({}:{})",
+            config.gateway.host, config.gateway.port
+        ))
+        .green()
     );
     println!(
         "  {} Tunnel:     {}",
