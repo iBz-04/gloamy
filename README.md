@@ -45,8 +45,3 @@ gloamy service install && gloamy service start
 | [Features](docs/getting-started/features.md) | [Configuration](docs/reference/config.md) | [Docker](docs/operations/docker.md) |
 | [All docs](docs/README.md) | [Channels](docs/reference/channels.md) | [Troubleshooting](docs/operations/troubleshooting.md) |
 
-## Contributing
-
-Read [`AGENTS.md`](AGENTS.md) for the rules and [`docs/contributing/pr-workflow.md`](docs/contributing/pr-workflow.md) for the steps. Ask questions in [Discussions](https://github.com/iBz-04/gloamy/discussions).
-
-[MIT](LICENSE)
