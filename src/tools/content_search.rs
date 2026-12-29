@@ -395,13 +395,12 @@ fn build_rg_command(
     }
 
     if let Some(glob) = include {
-        cmd.arg("--glob").arg(glob);
+        cmd.arg(format!("--glob={glob}"));
     }
 
-    // Separator to prevent pattern from being parsed as flag
-    cmd.arg("--");
-    cmd.arg(pattern);
-    cmd.arg(search_path);
+    // Attached to `-e`, so a pattern cannot be read as a flag
+    cmd.arg(format!("-e{pattern}"));
+    cmd.arg("--").arg(search_path);
 
     cmd
 }
@@ -445,12 +444,12 @@ fn build_grep_command(
     }
 
     if let Some(glob) = include {
-        cmd.arg("--include").arg(glob);
+        // One argument: grep builds for Windows expand a separate `*.rs` into file names.
+        cmd.arg(format!("--include={glob}"));
     }
 
-    cmd.arg("--");
-    cmd.arg(pattern);
-    cmd.arg(search_path);
+    cmd.arg(format!("-e{pattern}"));
+    cmd.arg("--").arg(search_path);
 
     cmd
 }
@@ -799,6 +798,26 @@ mod tests {
         assert!(result.success);
         assert!(result.output.contains("hello.rs"));
         assert!(!result.output.contains("readme.txt"));
+    }
+
+    #[tokio::test]
+    async fn content_search_takes_patterns_literally_with_every_backend() {
+        let dir = TempDir::new().unwrap();
+        create_test_files(&dir);
+        std::fs::write(dir.path().join("flags.txt"), "use -v here\n").unwrap();
+        let security = test_security(dir.path().to_path_buf());
+
+        let mut tools = vec![ContentSearchTool::new_with_backend(security.clone(), false)];
+        if which::which("rg").is_ok() {
+            tools.push(ContentSearchTool::new_with_backend(security, true));
+        }
+        for tool in tools {
+            let flag = tool.execute(json!({"pattern": "-v"})).await.unwrap();
+            assert!(flag.output.contains("flags.txt"), "{flag:?}");
+            // Also a valid file name wildcard, which must stay a pattern.
+            let glob = tool.execute(json!({"pattern": "hello*"})).await.unwrap();
+            assert!(glob.output.contains("println"), "{glob:?}");
+        }
     }
 
     #[tokio::test]
