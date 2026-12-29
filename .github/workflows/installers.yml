@@ -1,0 +1,55 @@
+name: Installers
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/install.sh
+      - scripts/install.ps1
+      - .github/workflows/installers.yml
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Installer (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install, update, and run
+        run: |
+          shellcheck scripts/install.sh
+          sh < scripts/install.sh
+          sh < scripts/install.sh
+          "$HOME/.local/bin/gloamy" --version
+
+  windows:
+    name: Installer (${{ matrix.shell }})
+    runs-on: windows-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        # powershell is the version built into Windows; pwsh is the newer one.
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install, update while running, and run
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-ItemProperty 'HKCU:\Environment' -Name Path -Value '%USERPROFILE%\keep-me' -Type ExpandString
+          Get-Content -Raw scripts/install.ps1 | Invoke-Expression
+          $exe = "$env:LOCALAPPDATA\Programs\gloamy\gloamy.exe"
+          $busy = Start-Process $exe -ArgumentList 'onboard', '--interactive' -PassThru -WindowStyle Hidden
+          Get-Content -Raw scripts/install.ps1 | Invoke-Expression
+          Stop-Process $busy -Force -ErrorAction SilentlyContinue
+          gloamy --version
+          if ($LASTEXITCODE -ne 0) { throw 'gloamy did not run' }
+          $path = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          Write-Host "PATH: $path"
+          if ($path -ne "%USERPROFILE%\keep-me;$env:LOCALAPPDATA\Programs\gloamy") { throw 'PATH was not updated correctly' }
