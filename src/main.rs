@@ -18,7 +18,6 @@
     clippy::if_not_else,
     clippy::ignore_without_reason,
     clippy::implicit_clone,
-    clippy::incompatible_msrv,
     clippy::items_after_statements,
     clippy::large_futures,
     clippy::manual_pattern_char_comparison,

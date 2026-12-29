@@ -13,7 +13,7 @@ repository = "https://github.com/antinet-ai/gloamy"
 readme = "README.md"
 keywords = ["agent-runtime", "llm", "automation", "cli", "gateway"]
 categories = ["command-line-utilities", "network-programming", "asynchronous"]
-rust-version = "1.87"
+rust-version = "1.89"
 include = [
     "/Cargo.toml",
     "/Cargo.lock",
