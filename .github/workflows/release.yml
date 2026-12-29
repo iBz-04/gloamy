@@ -46,11 +46,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             artifact: gloamy
             ext: tar.gz
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             target: aarch64-unknown-linux-gnu
             artifact: gloamy
             ext: tar.gz
@@ -87,6 +87,14 @@ jobs:
             export "${{ matrix.linker_env }}=${{ matrix.linker }}"
           fi
           cargo build --release --locked --target ${{ matrix.target }} --features whatsapp-web
+
+      - name: Check that it runs on older Linux
+        if: runner.os == 'Linux'
+        run: |
+          # Ubuntu 22.04 has glibc 2.35. Needing a newer one would lock those systems out.
+          needs=$(grep -aoE 'GLIBC_2\.[0-9]+' target/${{ matrix.target }}/release/gloamy | sort -Vu | tail -1)
+          echo "Needs ${needs}"
+          [ "$(printf '%s\n' "${needs}" GLIBC_2.35 | sort -V | tail -1)" = GLIBC_2.35 ]
 
       - name: Package (Unix)
         if: runner.os != 'Windows'
