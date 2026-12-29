@@ -5078,7 +5078,7 @@ pub async fn run(
 }
 
 /// Process a single message through the full agent (with tools, peripherals, memory).
-/// Used by channels (Telegram, Discord, etc.) to enable hardware and tool use.
+/// Used by channels (Telegram, WhatsApp, etc.) to enable hardware and tool use.
 pub async fn process_message(config: Config, message: &str) -> Result<String> {
     let (observer, _cost_tracker): (Arc<dyn Observer>, Option<Arc<crate::cost::CostTracker>>) =
         observability::create_observer_with_cost(

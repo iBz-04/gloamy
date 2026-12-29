@@ -198,7 +198,7 @@ Use --message for single-shot queries without entering interactive mode.
 Examples:
   gloamy agent                              # interactive session
   gloamy agent -m \"Summarize today's logs\"  # single message
-  gloamy agent -p anthropic --model claude-sonnet-4-20250514
+  gloamy agent -p anthropic --model claude-sonnet-5-6
   gloamy agent --peripheral nucleo-f401re:/dev/ttyACM0")]
     Agent {
         /// Single message mode (don't enter interactive mode)
@@ -352,19 +352,17 @@ Examples:
     /// List supported AI providers
     Providers,
 
-    /// Manage channels (telegram, discord, slack)
+    /// Manage channels (telegram, whatsapp, webhook)
     #[command(long_about = "\
 Manage communication channels.
 
-Add, remove, list, and health-check channels that connect Gloamy \
-to messaging platforms. Supported channel types: telegram, discord, \
-slack, whatsapp, matrix, imessage, email.
+List, start, and health-check the channels that connect Gloamy to \
+messaging platforms: Telegram, WhatsApp, and webhooks. To add or \
+change one, run 'gloamy onboard --channels-only'.
 
 Examples:
   gloamy channel list
   gloamy channel doctor
-  gloamy channel add telegram '{\"bot_token\":\"...\",\"name\":\"my-bot\"}'
-  gloamy channel remove my-bot
   gloamy channel bind-telegram gloamy_user")]
     Channel {
         #[command(subcommand)]

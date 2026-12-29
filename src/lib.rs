@@ -125,25 +125,16 @@ pub enum ChannelCommands {
     Start,
     /// Run health checks for configured channels (handled in main.rs for async)
     Doctor,
-    /// Add a new channel configuration
-    #[command(long_about = "\
-Add a new channel configuration.
-
-Provide the channel type and a JSON object with the required \
-configuration keys for that channel type.
-
-Supported types: telegram, discord, slack, whatsapp, matrix, imessage, email.
-
-Examples:
-  gloamy channel add telegram '{\"bot_token\":\"...\",\"name\":\"my-bot\"}'
-  gloamy channel add discord '{\"bot_token\":\"...\",\"name\":\"my-discord\"}'")]
+    /// Points to `gloamy onboard --channels-only`, which adds channels
+    #[command(hide = true)]
     Add {
-        /// Channel type (telegram, discord, slack, whatsapp, matrix, imessage, email)
+        /// Channel type (telegram, whatsapp, webhook)
         channel_type: String,
-        /// Optional configuration as JSON
-        config: String,
+        /// Ignored; onboarding asks for the settings
+        config: Option<String>,
     },
-    /// Remove a channel configuration
+    /// Points to the config file, where channels are removed
+    #[command(hide = true)]
     Remove {
         /// Channel name to remove
         name: String,

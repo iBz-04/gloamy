@@ -232,8 +232,6 @@ For `codex-app-server`, refresh the locally installed Codex model catalog with `
 - `gloamy channel start`
 - `gloamy channel doctor`
 - `gloamy channel bind-telegram <IDENTITY>`
-- `gloamy channel add <type> <json>`
-- `gloamy channel remove <name>`
 
 Runtime in-chat commands (Telegram while channel server is running):
 
@@ -250,7 +248,7 @@ Channel runtime also watches `config.toml` and hot-applies updates to:
 - `api_key` / `api_url` (for the default provider)
 - `reliability.*` provider retry settings
 
-`add/remove` currently route you back to managed setup/manual config paths (not full declarative mutators yet).
+To add or change a channel, run `gloamy onboard --channels-only`. To remove one, delete its section from `~/.gloamy/config.toml`.
 
 ### `integrations`
 
