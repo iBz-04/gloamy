@@ -7,7 +7,7 @@ Last verified: **March 27, 2026**.
 ## Release Goals
 
 - Keep releases predictable and repeatable.
-- Publish only from code already in `master`.
+- Publish only from code already in `main`.
 - Verify multi-target artifacts before publish.
 - Keep release cadence regular even with high PR volume.
 
@@ -39,7 +39,7 @@ Release automation currently lives in:
 
 ## Maintainer Procedure
 
-### 1) Preflight on `master`
+### 1) Preflight on `main`
 
 1. Ensure CI is green for the target commit.
 2. Confirm no known high-priority regressions are unresolved.
@@ -68,7 +68,7 @@ Release automation currently lives in:
 
 If stable promotion fails:
 
-1. Fix the issue on `master`.
+1. Fix the issue on `main`.
 2. Re-run `Promote Release` with the same target version if no tag was created.
 3. If tag was already created but publish steps failed, resolve the workflow issue and re-run the failed job path.
 
