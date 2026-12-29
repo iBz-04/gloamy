@@ -4,11 +4,12 @@ For operators running Gloamy in persistent or production-like environments.
 
 ## Core Operations
 
-- Day-2 runbook: [../operations-runbook.md](../operations-runbook.md)
-- Docker / Compose deployment: [../docker-deployment.md](../docker-deployment.md)
-- Release runbook: [../release-process.md](../release-process.md)
-- Troubleshooting matrix: [../troubleshooting.md](../troubleshooting.md)
-- Safe network/gateway deployment: [../network-deployment.md](../network-deployment.md)
+- Day-2 runbook: [runbook.md](runbook.md)
+- Docker / Compose deployment: [docker.md](docker.md)
+- Release runbook: [release.md](release.md)
+- Troubleshooting matrix: [troubleshooting.md](troubleshooting.md)
+- Safe network/gateway deployment: [network.md](network.md)
+- Proxy setup by tool call: [proxy.md](proxy.md)
 
 ## Common Flow
 
@@ -20,5 +21,5 @@ For operators running Gloamy in persistent or production-like environments.
 
 ## Related
 
-- Config reference: [../config-reference.md](../config-reference.md)
+- Config reference: [../reference/config.md](../reference/config.md)
 - Security collection: [../security/README.md](../security/README.md)

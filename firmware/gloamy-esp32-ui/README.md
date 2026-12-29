@@ -103,4 +103,4 @@ MIT - See root `LICENSE`
 
 - [Slint ESP32 Documentation](https://slint.dev/esp32)
 - [ESP-IDF Rust Book](https://esp-rs.github.io/book/)
-- [Gloamy Hardware Design](../../docs/hardware-peripherals-design.md)
+- [Gloamy Hardware Design](../../docs/hardware/design.md)
