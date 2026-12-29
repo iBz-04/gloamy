@@ -167,7 +167,7 @@ pub async fn run_wizard(force: bool) -> Result<Config> {
     println!();
 
     // ── Build config ──
-    // Defaults: SQLite memory, supervised autonomy, workspace-scoped, native runtime
+    // Defaults: SQLite memory, full autonomy, native runtime
     let config = Config {
         workspace_dir: workspace_dir.clone(),
         config_path: config_path.clone(),
@@ -614,7 +614,7 @@ async fn run_quick_setup_with_home(
     println!(
         "  {} Security:   {}",
         style("✓").green().bold(),
-        style("Supervised (workspace-scoped)").green()
+        style("full autonomy in your home folder (change with [autonomy] level)").yellow()
     );
     println!(
         "  {} Memory:     {} (auto-save: {})",
