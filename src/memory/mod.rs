@@ -3,7 +3,6 @@ pub mod chunker;
 pub mod cli;
 
 pub mod embeddings;
-pub mod episode;
 pub mod hygiene;
 pub mod lucid;
 pub mod markdown;

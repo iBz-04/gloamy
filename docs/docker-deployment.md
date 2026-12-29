@@ -1,7 +1,7 @@
 # Running Gloamy in Docker
 
 This guide covers the container images in this repository and the Compose stack
-that runs the agent daemon together with the web UI.
+that runs the agent daemon.
 
 Last verified: **August 24, 2026**.
 
@@ -10,10 +10,7 @@ Last verified: **August 24, 2026**.
 | File | Purpose |
 |---|---|
 | `Dockerfile` | The `gloamy` binary. Stages: `builder`, `runtime`, `dev`, `release` (default) |
-| `docker-compose.yml` | Production-shaped stack: daemon + web UI |
-| `web/Dockerfile` | Builds the Vue app, serves it from nginx with a same-origin API proxy |
-| `web/nginx.conf.template` | nginx server block; `${GLOAMY_DAEMON_URL}` is substituted at container start |
-| `web/nginx-proxy.conf` | Shared `proxy_*` settings for the daemon-bound locations |
+| `docker-compose.yml` | Production-shaped stack: the daemon |
 | `dev/docker-compose.yml` | Sandboxed development stack (agent + Ubuntu sandbox) |
 | `dev/docker-compose.ci.yml` | Local CI runner (`dev/ci.sh`) |
 
@@ -41,23 +38,21 @@ Read the one-time pairing code the gateway prints on first start:
 docker compose logs gloamy
 ```
 
-Then open <http://127.0.0.1:8080> and enter that code. The UI exchanges it for a
-bearer token over `POST /pair` and stores the token in the browser.
+API clients exchange that code for a bearer token over `POST /pair`.
 
 ## Ports and Exposure
 
 | Service | Container | Host | Notes |
 |---|---|---|---|
-| `web` | 80 | `127.0.0.1:8080` | Static assets + API proxy |
 | `gloamy` | 42617 | `127.0.0.1:42617` | Gateway REST/SSE API |
 
-Both host mappings are bound to loopback deliberately. Gloamy can execute shell
-commands, so publishing either port on `0.0.0.0` exposes that capability to your
+The host mapping is bound to loopback deliberately. Gloamy can execute shell
+commands, so publishing the port on `0.0.0.0` exposes that capability to your
 whole network. To reach it from elsewhere, put it behind a reverse proxy with
 TLS and authentication, or use a tunnel (`[tunnel]` in config).
 
-Inside the container the gateway binds `0.0.0.0` so the `web` container can
-reach it across the Compose network. That trips the gateway's public-bind guard,
+Inside the container the gateway binds `0.0.0.0` so Docker's port mapping can
+reach it. That trips the gateway's public-bind guard,
 which is why the Compose file sets `GLOAMY_ALLOW_PUBLIC_BIND=true`. The guard is
 about accidental internet exposure; the loopback-only `ports` mapping is what
 actually contains it here.
@@ -130,26 +125,6 @@ runs the `release` target with `--user $(id -u):$(id -g)` and bind-mounts host
 directories over `/gloamy-data/.gloamy` and `/gloamy-data/workspace`, which is
 why those paths tolerate arbitrary uids.
 
-## How the Web Proxy Works
-
-The web app calls same-origin paths (`/api/...`, `/pair`, `/health`) so the
-browser never deals with CORS or mixed content. nginx forwards exactly those
-prefixes to the daemon, mirroring `DAEMON_PATHS` in `web/vite.config.ts` so dev
-and Docker behave identically.
-
-Two details are load-bearing:
-
-- `proxy_buffering off` and `gzip off` — `GET /api/events` is a Server-Sent
-  Events stream, and buffering it would withhold events until the connection
-  closed.
-- `proxy_read_timeout 360s` on `/api/` — `POST /api/chat` runs the full agent
-  loop and is capped at 300s upstream, so nginx must not cut it first.
-
-Point the UI at a daemon somewhere else by overriding `GLOAMY_DAEMON_URL` on the
-`web` service. If the daemon lives on a different origin entirely, rebuild the
-web image with `--build-arg VITE_GLOAMY_API_BASE=https://daemon.example.com`;
-note that this reintroduces CORS.
-
 ## Development Stack
 
 `dev/docker-compose.yml` is a separate stack that runs the agent alongside an
@@ -171,9 +146,7 @@ Local CI runs in containers too — see `./dev/ci.sh` and
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `web` never starts | It waits for the daemon healthcheck | `docker compose logs gloamy` |
-| UI loads, API calls 502 | Daemon unhealthy or still initializing | `docker compose ps`, check daemon logs |
-| UI shows no live events | An extra proxy in front is buffering SSE | Disable buffering for `/api/events` there too |
+| API calls fail or hang | Daemon unhealthy or still initializing | `docker compose ps`, check daemon logs |
 | `401` on every API call | Not paired, or the token was cleared | Re-pair with the code from the daemon logs |
 | No pairing code in logs | A token already exists in the volume | Use the existing token, or `docker compose down -v` to reset |
 | `Refusing to bind to 0.0.0.0` | `GLOAMY_ALLOW_PUBLIC_BIND` not set | Keep the Compose default, or bind loopback |
@@ -185,5 +158,5 @@ Local CI runs in containers too — see `./dev/ci.sh` and
 - [operations-runbook.md](operations-runbook.md) — day-2 operations
 - [network-deployment.md](network-deployment.md) — safe gateway exposure
 - [config-reference.md](config-reference.md) — full config surface
-- [gateway-api-reference.md](gateway-api-reference.md) — endpoints the UI calls
+- [gateway-api-reference.md](gateway-api-reference.md) — gateway endpoints
 - [troubleshooting.md](troubleshooting.md) — general troubleshooting matrix

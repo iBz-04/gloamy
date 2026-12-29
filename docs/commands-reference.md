@@ -62,14 +62,7 @@ Tip:
 
 Runtime notes:
 
-- Interactive CLI and single-message CLI both execute through the HostAgent worker path.
-- Interactive CLI keeps a stable host episode per workspace until you reset the session with `/clear` or `/new`.
-- HostAgent now routes through app-specialized workers (terminal, browser, editor, fallback), each with explicit tool-policy and capability contracts.
-- HostAgent runs a proactive observe and replan loop after each step (`continue` / `replan` / `escalate`) instead of only executing a fixed static plan.
-- HostAgent runtime perception is strict on all supported host OS targets. Empty runtime perception is rejected instead of silently degrading to an empty screen state.
-- When native accessibility tree capture is unavailable, runtime context fallback still provides a widget-tree application context so cross-app routing remains deterministic.
-- Before `mac_automation click_at`, the runtime requires a successful `perception_capture` preflight with `include_widget_tree=true` and `include_ocr=true`.
-- `perception_capture` accepts optional OCR overrides under `ocr`: `language`, `psm`, `oem`, and `tessdata_dir`. These are per-call runtime arguments, not persistent config keys.
+- Interactive CLI and single-message CLI run the tool loop directly. Interactive CLI keeps one conversation until you reset it with `/clear` or `/new`.
 
 ### `auth`
 
@@ -124,7 +117,7 @@ Notes:
 
 Notes:
 
-- `gateway` exposes webhook, API, and WebSocket endpoints for integrations and the web app.
+- `gateway` exposes webhook, API, and WebSocket endpoints for integrations.
 - The legacy browser dashboard has been removed; `gateway` no longer serves a browser UI.
 
 ### `estop`
@@ -195,7 +188,7 @@ Notes:
 - `gloamy models refresh --force`
 - `gloamy models set <model_id>`
 
-`models refresh` currently supports live catalog refresh for provider IDs: `openrouter`, `openai`, `codex-app-server`, `anthropic`, `groq`, `mistral`, `deepseek`, `xai`, `together-ai`, `gemini`, `ollama`, `llamacpp`, `sglang`, `vllm`, `astrai`, `venice`, `fireworks`, `cohere`, `moonshot`, `glm`, `zai`, `qwen`, and `nvidia`.
+`models refresh` currently supports live catalog refresh for provider IDs: `openrouter`, `openai`, `codex-app-server`, `anthropic`, `groq`, `mistral`, `deepseek`, `xai`, `together-ai`, `gemini`, `ollama`, `anet`, `llamacpp`, `sglang`, `vllm`, `astrai`, `venice`, `fireworks`, `cohere`, `moonshot`, `glm`, `zai`, `qwen`, and `nvidia`.
 
 For `codex-app-server`, refresh the locally installed Codex model catalog with `gloamy models refresh --force --provider codex-app-server`. The catalog contains the model IDs exposed by that Codex installation and account. Use `gloamy models list --provider codex-app-server` to inspect the cached IDs, then `gloamy models set <MODEL_ID>` to select one. `default` delegates model selection to Codex.
 
@@ -242,7 +235,7 @@ For `codex-app-server`, refresh the locally installed Codex model catalog with `
 - `gloamy channel add <type> <json>`
 - `gloamy channel remove <name>`
 
-Runtime in-chat commands (Telegram/Discord while channel server is running):
+Runtime in-chat commands (Telegram while channel server is running):
 
 - `/models`
 - `/models <provider>`

@@ -27,7 +27,7 @@ credential is not reused for fallback providers.
 | Canonical ID | Aliases | Local | Provider-specific env var(s) |
 |---|---|---:|---|
 | `openrouter` | — | No | `OPENROUTER_API_KEY` |
-| `anthropic` | — | No | `ANTHROPIC_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` |
+| `anthropic` | — | No | `ANTHROPIC_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, else the `ant auth login` profile |
 | `openai` | — | No | `OPENAI_API_KEY` |
 | `openai-codex` | `openai_codex`, `codex` | No | Gloamy OAuth profile (optional `OPENAI_API_KEY`) |
 | `codex-app-server` | — | No | Codex CLI ChatGPT OAuth account (no Gloamy API key) |
@@ -58,11 +58,19 @@ credential is not reused for fallback providers.
 | `cohere` | — | No | `COHERE_API_KEY` |
 | `copilot` | `github-copilot` | No | (use config/`API_KEY` fallback with GitHub token) |
 | `lmstudio` | `lm-studio` | Yes | (optional; local by default) |
+| `anet` | — | Yes | `ANET_API_KEY` (optional; a personal site takes any key) |
 | `llamacpp` | `llama.cpp` | Yes | `LLAMACPP_API_KEY` (optional; only if server auth is enabled) |
 | `sglang` | — | Yes | `SGLANG_API_KEY` (optional) |
 | `vllm` | — | Yes | `VLLM_API_KEY` (optional) |
 | `osaurus` | — | Yes | `OSAURUS_API_KEY` (optional; defaults to `"osaurus"`) |
 | `nvidia` | `nvidia-nim`, `build.nvidia.com` | No | `NVIDIA_API_KEY` |
+
+### Anthropic Notes
+
+- With no key set, Gloamy runs `ant auth print-credentials --access-token` before each request and sends the token as a bearer token. Sign in once with `ant auth login` (`--no-browser` on a machine without a browser). `ant` refreshes the token itself.
+- Requests send no `temperature`: current Claude models answer it with a 400.
+- `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-fable-5-1` and `claude-fable-5-2` send `fallbacks: "default"`, so the API answers a safety refusal with another model.
+- Replies are capped at 16,000 tokens, because current models think before they answer.
 
 ### Vercel AI Gateway Notes
 
@@ -106,6 +114,16 @@ credential is not reused for fallback providers.
 - Gloamy normalizes a trailing `/api` in `api_url` automatically.
 - If `default_model` ends with `:cloud` while `api_url` is local or unset, config validation fails early with an actionable error.
 - Local Ollama model discovery intentionally excludes `:cloud` entries to avoid selecting cloud-only models in local mode.
+
+### anet Notes
+
+- Provider ID: `anet`
+- Default endpoint: `http://127.0.0.1:11434/v1`, which a personal [anet](https://github.com/antinet-ai/anet) site answers on Linux and Windows. Set `api_url` for another address.
+- Ollama uses the same port, so run one of the two, or set `api_url`.
+- No key is needed on a personal site: anet recognises the account that opened the connection.
+- Model names are the ones `anet` lists, for example `qwen3-4b` after `anet pull qwen3:4b`.
+- Pick a model that calls tools: `anet show <model>` says so on the line `tool calls`, along with the context it is served with. Use 16,384 tokens or more, and `[agent] compact_context = true` for small models.
+- Model discovery: `gloamy models refresh --provider anet`
 
 ### llama.cpp Server Notes
 
@@ -200,6 +218,9 @@ default_provider = "custom:https://your-api.example.com"
 ```toml
 default_provider = "anthropic-custom:https://your-api.example.com"
 ```
+
+- A `custom:` endpoint reads its key from `CUSTOM_API_KEY`, then from `GLOAMY_API_KEY` and `API_KEY`. Use `CUSTOM_API_KEY` when another provider also runs, because the generic variables are read by every provider that has no key of its own.
+- HTTPS endpoints are checked against the system's trusted certificates, so a private CA works once it is installed on the machine.
 
 ## MiniMax OAuth Setup (config.toml)
 

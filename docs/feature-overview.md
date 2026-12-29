@@ -20,13 +20,14 @@ Typical entry points:
 Gloamy supports multiple model providers and provider styles:
 
 - direct providers such as OpenAI, Anthropic, Gemini, Groq, Mistral, DeepSeek, Venice, GLM, and Qwen
+- local engines: anet, Ollama, llama.cpp, vLLM, SGLang, LM Studio and Osaurus
 - OpenAI-compatible custom endpoints
 - subscription-style auth flows for supported providers
 - profile-based switching when you want separate credentials for different tasks
 
 ### Channels
 
-The runtime can stay online and interact through messaging channels such as Telegram, Discord, Slack, Matrix, WhatsApp, iMessage, Email, IRC, and Nostr.
+The runtime can stay online and interact through messaging channels: Telegram and WhatsApp, plus a generic webhook.
 
 Channel setup is stored in config, and the daemon uses that configuration at runtime.
 
@@ -40,7 +41,6 @@ Common capability groups include:
 - browser automation
 - file and workspace access
 - memory and retrieval tooling
-- desktop/runtime perception for host interactions
 
 ### Memory
 
@@ -63,12 +63,6 @@ Important security and runtime properties include:
 - workspace-scoped file access
 - deny-by-default channel allowlists
 - explicit policy for tool and command execution
-
-### Web app
-
-The repository also includes a web app in `web/`, built with Vue 3 and Vite.
-
-It is the main UI for people who want a graphical workflow rather than the terminal-first path.
 
 ### Hardware and peripherals
 

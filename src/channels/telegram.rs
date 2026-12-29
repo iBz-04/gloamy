@@ -11,6 +11,23 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::fs;
 
+/// Sends a request and drops its URL from any error. Telegram URLs carry the bot
+/// token, and reqwest prints the URL in its errors, which end up in logs.
+trait SendRedacted {
+    fn send_redacted(
+        self,
+    ) -> impl std::future::Future<Output = reqwest::Result<reqwest::Response>> + Send;
+}
+
+impl SendRedacted for reqwest::RequestBuilder {
+    fn send_redacted(
+        self,
+    ) -> impl std::future::Future<Output = reqwest::Result<reqwest::Response>> + Send {
+        let sent = self.send();
+        async move { sent.await.map_err(reqwest::Error::without_url) }
+    }
+}
+
 /// Telegram's maximum message length for text messages
 const TELEGRAM_MAX_MESSAGE_LENGTH: usize = 4096;
 /// Reserve space for continuation markers added by send_text_chunks:
@@ -431,7 +448,7 @@ impl TelegramChannel {
         let body = build_telegram_ack_reaction_request(&chat_id, message_id, &emoji);
 
         tokio::spawn(async move {
-            let response = match client.post(&url).json(&body).send().await {
+            let response = match client.post(&url).json(&body).send_redacted().await {
                 Ok(resp) => resp,
                 Err(err) => {
                     tracing::warn!(
@@ -545,7 +562,11 @@ impl TelegramChannel {
     }
 
     async fn fetch_bot_username(&self) -> anyhow::Result<String> {
-        let resp = self.http_client().get(self.api_url("getMe")).send().await?;
+        let resp = self
+            .http_client()
+            .get(self.api_url("getMe"))
+            .send_redacted()
+            .await?;
 
         if !resp.status().is_success() {
             anyhow::bail!("Failed to fetch bot info: {}", resp.status());
@@ -838,7 +859,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             .http_client()
             .get(&url)
             .query(&[("file_id", file_id)])
-            .send()
+            .send_redacted()
             .await
             .context("Failed to call Telegram getFile")?;
 
@@ -859,7 +880,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
         let resp = self
             .http_client()
             .get(&url)
-            .send()
+            .send_redacted()
             .await
             .context("Failed to download Telegram file")?;
 
@@ -1346,7 +1367,11 @@ Allowlist Telegram username (without '@') or numeric user ID.",
 
         // Step 1: call getFile to get file_path
         let get_file_url = self.api_url(&format!("getFile?file_id={}", file_id));
-        let resp = self.http_client().get(&get_file_url).send().await?;
+        let resp = self
+            .http_client()
+            .get(&get_file_url)
+            .send_redacted()
+            .await?;
         let json: serde_json::Value = resp.json().await?;
         let file_path = json
             .get("result")
@@ -1360,7 +1385,11 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             "https://api.telegram.org/file/bot{}/{}",
             self.bot_token, file_path
         );
-        let img_resp = self.http_client().get(&download_url).send().await?;
+        let img_resp = self
+            .http_client()
+            .get(&download_url)
+            .send_redacted()
+            .await?;
         let bytes = img_resp.bytes().await?;
 
         // Step 3: resize to max 1024px on longest side to fit within model context
@@ -1582,7 +1611,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
                 .http_client()
                 .post(self.api_url("sendMessage"))
                 .json(&markdown_body)
-                .send()
+                .send_redacted()
                 .await?;
 
             if markdown_resp.status().is_success() {
@@ -1612,7 +1641,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
                 .http_client()
                 .post(self.api_url("sendMessage"))
                 .json(&plain_body)
-                .send()
+                .send_redacted()
                 .await?;
 
             if !plain_resp.status().is_success() {
@@ -1661,7 +1690,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             .http_client()
             .post(self.api_url(method))
             .json(&body)
-            .send()
+            .send_redacted()
             .await?;
 
         if !resp.status().is_success() {
@@ -1792,7 +1821,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             .http_client()
             .post(self.api_url("sendDocument"))
             .multipart(form)
-            .send()
+            .send_redacted()
             .await?;
 
         if !resp.status().is_success() {
@@ -1831,7 +1860,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             .http_client()
             .post(self.api_url("sendDocument"))
             .multipart(form)
-            .send()
+            .send_redacted()
             .await?;
 
         if !resp.status().is_success() {
@@ -1875,7 +1904,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             .http_client()
             .post(self.api_url("sendPhoto"))
             .multipart(form)
-            .send()
+            .send_redacted()
             .await?;
 
         if !resp.status().is_success() {
@@ -1914,7 +1943,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             .http_client()
             .post(self.api_url("sendPhoto"))
             .multipart(form)
-            .send()
+            .send_redacted()
             .await?;
 
         if !resp.status().is_success() {
@@ -1958,7 +1987,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             .http_client()
             .post(self.api_url("sendVideo"))
             .multipart(form)
-            .send()
+            .send_redacted()
             .await?;
 
         if !resp.status().is_success() {
@@ -2002,7 +2031,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             .http_client()
             .post(self.api_url("sendAudio"))
             .multipart(form)
-            .send()
+            .send_redacted()
             .await?;
 
         if !resp.status().is_success() {
@@ -2041,7 +2070,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             .http_client()
             .post(self.api_url("sendVoice"))
             .multipart(form)
-            .send()
+            .send_redacted()
             .await?;
 
         if !resp.status().is_success() {
@@ -2095,7 +2124,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             .http_client()
             .post(self.api_url("sendDocument"))
             .json(&body)
-            .send()
+            .send_redacted()
             .await?;
 
         if !resp.status().is_success() {
@@ -2132,7 +2161,7 @@ Allowlist Telegram username (without '@') or numeric user ID.",
             .http_client()
             .post(self.api_url("sendPhoto"))
             .json(&body)
-            .send()
+            .send_redacted()
             .await?;
 
         if !resp.status().is_success() {
@@ -2233,7 +2262,7 @@ impl Channel for TelegramChannel {
             .client
             .post(self.api_url("sendMessage"))
             .json(&body)
-            .send()
+            .send_redacted()
             .await?;
 
         if !resp.status().is_success() {
@@ -2297,7 +2326,7 @@ impl Channel for TelegramChannel {
             .client
             .post(self.api_url("editMessageText"))
             .json(&body)
-            .send()
+            .send_redacted()
             .await?;
 
         if resp.status().is_success() {
@@ -2352,7 +2381,7 @@ impl Channel for TelegramChannel {
                         "chat_id": chat_id,
                         "message_id": id,
                     }))
-                    .send()
+                    .send_redacted()
                     .await;
             }
 
@@ -2381,7 +2410,7 @@ impl Channel for TelegramChannel {
                         "chat_id": chat_id,
                         "message_id": id,
                     }))
-                    .send()
+                    .send_redacted()
                     .await;
             }
 
@@ -2411,7 +2440,7 @@ impl Channel for TelegramChannel {
                     .client
                     .post(self.api_url("editMessageText"))
                     .json(&body)
-                    .send()
+                    .send_redacted()
                     .await?;
 
                 if resp.status().is_success() {
@@ -2449,7 +2478,7 @@ impl Channel for TelegramChannel {
             .client
             .post(self.api_url("editMessageText"))
             .json(&plain_body)
-            .send()
+            .send_redacted()
             .await?;
 
         if resp.status().is_success() {
@@ -2492,7 +2521,7 @@ impl Channel for TelegramChannel {
                 "chat_id": chat_id,
                 "message_id": message_id,
             }))
-            .send()
+            .send_redacted()
             .await?;
 
         if !response.status().is_success() {
@@ -2559,7 +2588,13 @@ impl Channel for TelegramChannel {
                 "timeout": 0,
                 "allowed_updates": ["message"]
             });
-            match self.http_client().post(&url).json(&probe).send().await {
+            match self
+                .http_client()
+                .post(&url)
+                .json(&probe)
+                .send_redacted()
+                .await
+            {
                 Err(e) => {
                     tracing::warn!("Telegram startup probe error: {e}; retrying in 5s");
                     tokio::time::sleep(std::time::Duration::from_secs(5)).await;
@@ -2633,7 +2668,13 @@ impl Channel for TelegramChannel {
                 "allowed_updates": ["message"]
             });
 
-            let resp = match self.http_client().post(&url).json(&body).send().await {
+            let resp = match self
+                .http_client()
+                .post(&url)
+                .json(&body)
+                .send_redacted()
+                .await
+            {
                 Ok(r) => r,
                 Err(e) => {
                     tracing::warn!("Telegram poll error: {e}");
@@ -2721,7 +2762,7 @@ Ensure only one `gloamy` process is using this bot token."
                         .http_client()
                         .post(self.api_url("sendChatAction"))
                         .json(&typing_body)
-                        .send()
+                        .send_redacted()
                         .await; // Ignore errors for typing indicator
 
                     if tx.send(msg).await.is_err() {
@@ -2737,7 +2778,9 @@ Ensure only one `gloamy` process is using this bot token."
 
         match tokio::time::timeout(
             timeout_duration,
-            self.http_client().get(self.api_url("getMe")).send(),
+            self.http_client()
+                .get(self.api_url("getMe"))
+                .send_redacted(),
         )
         .await
         {
@@ -2763,7 +2806,7 @@ Ensure only one `gloamy` process is using this bot token."
             .http_client()
             .post(self.api_url("sendChatAction"))
             .json(&body)
-            .send()
+            .send_redacted()
             .await;
         Ok(())
     }
@@ -2784,7 +2827,7 @@ Ensure only one `gloamy` process is using this bot token."
             .http_client()
             .post(self.api_url("sendChatAction"))
             .json(&body)
-            .send()
+            .send_redacted()
             .await;
         Ok(())
     }
@@ -2798,6 +2841,17 @@ mod tests {
     fn telegram_channel_name() {
         let ch = TelegramChannel::new("fake-token".into(), vec!["*".into()], false);
         assert_eq!(ch.name(), "telegram");
+    }
+
+    #[tokio::test]
+    async fn send_errors_leave_out_the_bot_token() {
+        let err = reqwest::Client::new()
+            .get("http://127.0.0.1:1/botgloamy_secret_token/getUpdates")
+            .send_redacted()
+            .await
+            .expect_err("nothing listens on port 1");
+        assert!(!err.to_string().contains("gloamy_secret_token"));
+        assert!(err.url().is_none());
     }
 
     #[test]

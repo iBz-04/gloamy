@@ -47,9 +47,6 @@ Use this grouping to decide where new docs belong.
 - `docs/zai-glm-setup.md`
 - `docs/langgraph-integration.md`
 - `docs/network-deployment.md`
-- `docs/matrix-e2ee-guide.md`
-- `docs/mattermost-setup.md`
-- `docs/nextcloud-talk-setup.md`
 
 ### Policy / Process
 

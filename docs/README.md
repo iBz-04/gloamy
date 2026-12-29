@@ -20,9 +20,8 @@ Localization index: [i18n/README.md](i18n/README.md).
 | Configure Z.AI / GLM provider | [zai-glm-setup.md](zai-glm-setup.md) |
 | Use LangGraph integration patterns | [langgraph-integration.md](langgraph-integration.md) |
 | Operate runtime (day-2 runbook) | [operations-runbook.md](operations-runbook.md) |
-| Run the agent and web UI in Docker | [docker-deployment.md](docker-deployment.md) |
+| Run the agent in Docker | [docker-deployment.md](docker-deployment.md) |
 | Troubleshoot install/runtime/channel issues | [troubleshooting.md](troubleshooting.md) |
-| Run Matrix encrypted-room setup and diagnostics | [matrix-e2ee-guide.md](matrix-e2ee-guide.md) |
 | Browse docs by category | [SUMMARY.md](SUMMARY.md) |
 | See project PR/issue docs snapshot | [project-triage-snapshot-2026-02-18.md](project-triage-snapshot-2026-02-18.md) |
 
@@ -55,13 +54,12 @@ Localization index: [i18n/README.md](i18n/README.md).
 - [commands-reference.md](commands-reference.md) — command lookup by workflow
 - [providers-reference.md](providers-reference.md) — provider IDs, aliases, credential env vars
 - [channels-reference.md](channels-reference.md) — channel capabilities and setup paths
-- [matrix-e2ee-guide.md](matrix-e2ee-guide.md) — Matrix encrypted-room (E2EE) setup and no-response diagnostics
 - [config-reference.md](config-reference.md) — high-signal config keys and secure defaults
 - [custom-providers.md](custom-providers.md) — custom provider/base URL integration templates
 - [zai-glm-setup.md](zai-glm-setup.md) — Z.AI/GLM setup and endpoint matrix
 - [langgraph-integration.md](langgraph-integration.md) — fallback integration for model/tool-calling edge cases
 - [operations-runbook.md](operations-runbook.md) — day-2 runtime operations and rollback flow
-- [docker-deployment.md](docker-deployment.md) — Docker images and the Compose stack (daemon + web UI)
+- [docker-deployment.md](docker-deployment.md) — Docker images and the Compose stack (daemon)
 - [troubleshooting.md](troubleshooting.md) — common failure signatures and recovery steps
 
 ### Contributors / Maintainers

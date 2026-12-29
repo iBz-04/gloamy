@@ -1,9 +1,8 @@
-# Run Gloamy from Docker: the agent daemon plus the web UI.
+# Run Gloamy from Docker: the agent daemon.
 #
 #   cp .env.example .env          # set at least one provider API key
 #   docker compose up -d --build
 #   docker compose logs -f gloamy # first run prints the one-time pairing code
-#   open http://127.0.0.1:8080
 #
 # Requires Docker Compose v2.24+ (for the optional `env_file` form below).
 # For the sandboxed development stack instead, see dev/docker-compose.yml.
@@ -49,27 +48,6 @@ services:
       retries: 5
       # The gateway initializes providers, memory, and the tool registry first.
       start_period: 30s
-
-  # ── Web UI (static assets + same-origin API proxy) ──
-  web:
-    build:
-      context: ./web
-    image: gloamy-web:local
-    container_name: gloamy-web
-    restart: unless-stopped
-    environment:
-      GLOAMY_DAEMON_URL: http://gloamy:42617
-    depends_on:
-      gloamy:
-        condition: service_healthy
-    ports:
-      - "127.0.0.1:8080:80"
-    healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:80/"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 5s
 
 volumes:
   gloamy-data:

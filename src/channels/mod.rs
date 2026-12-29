@@ -14,76 +14,35 @@
 //! To add a new channel, implement [`Channel`] in a new submodule and wire it into
 //! [`start_channels`]. See `AGENTS.md` §7.2 for the full change playbook.
 
-pub mod clawdtalk;
 pub mod cli;
-pub mod dingtalk;
-pub mod discord;
-pub mod email_channel;
-pub mod imessage;
-pub mod irc;
-#[cfg(feature = "channel-lark")]
-pub mod lark;
-pub mod linq;
-#[cfg(feature = "channel-matrix")]
-pub mod matrix;
-pub mod mattermost;
-pub mod nextcloud_talk;
-pub mod nostr;
-pub mod qq;
-pub mod signal;
-pub mod slack;
 pub mod telegram;
 pub mod traits;
 pub mod transcription;
 pub mod tts;
-pub mod wati;
 pub mod whatsapp;
 #[cfg(feature = "whatsapp-web")]
 pub mod whatsapp_storage;
 #[cfg(feature = "whatsapp-web")]
 pub mod whatsapp_web;
 
-pub use clawdtalk::{ClawdTalkChannel, ClawdTalkConfig};
 pub use cli::CliChannel;
-pub use dingtalk::DingTalkChannel;
-pub use discord::DiscordChannel;
-pub use email_channel::EmailChannel;
-pub use imessage::IMessageChannel;
-pub use irc::IrcChannel;
-#[cfg(feature = "channel-lark")]
-pub use lark::LarkChannel;
-pub use linq::LinqChannel;
-#[cfg(feature = "channel-matrix")]
-pub use matrix::MatrixChannel;
-pub use mattermost::MattermostChannel;
-pub use nextcloud_talk::NextcloudTalkChannel;
-pub use nostr::NostrChannel;
-pub use qq::QQChannel;
-pub use signal::SignalChannel;
-pub use slack::SlackChannel;
 pub use telegram::TelegramChannel;
 pub use traits::{Channel, SendMessage};
-pub use wati::WatiChannel;
 pub use whatsapp::WhatsAppChannel;
 #[cfg(feature = "whatsapp-web")]
 pub use whatsapp_web::WhatsAppWebChannel;
 
-use crate::agent::host::HostAgent;
 use crate::agent::loop_::{
     build_tool_instructions, run_tool_call_loop, scrub_credentials, TaskPersistenceContext,
 };
 use crate::agent::task_store::{self, TaskSnapshot, TaskStatus, TaskStore};
-use crate::agent::worker::AppWorker;
 use crate::config::Config;
 use crate::identity;
-use crate::memory::episode::EpisodeManager;
 use crate::memory::{self, Memory};
 use crate::observability::{self, runtime_trace, Observer};
-use crate::perception::traits::{PerceptionProvider, ScreenState};
 use crate::providers::{self, ChatMessage, Provider};
 use crate::runtime;
 use crate::security::SecurityPolicy;
-use crate::tools::traits::ToolResult;
 use crate::tools::{self, Tool};
 use crate::util::truncate_with_ellipsis;
 use anyhow::{Context, Result};
@@ -266,6 +225,8 @@ struct ChannelRuntimeContext {
     tools_registry: Arc<Vec<Box<dyn Tool>>>,
     observer: Arc<dyn Observer>,
     system_prompt: Arc<String>,
+    /// Per-file limit used when the workspace files are re-read for each message.
+    bootstrap_max_chars: usize,
     model: Arc<String>,
     temperature: f64,
     auto_save_memory: bool,
@@ -286,7 +247,6 @@ struct ChannelRuntimeContext {
     hooks: Option<Arc<crate::hooks::HookRunner>>,
     non_cli_excluded_tools: Arc<Vec<String>>,
     task_store: Arc<dyn TaskStore>,
-    click_at_preflight: crate::config::ClickAtPreflightMode,
 }
 
 #[derive(Clone)]
@@ -297,24 +257,6 @@ struct ChannelTaskPersistenceOwned {
     channel: String,
     provider: String,
     model: String,
-}
-
-#[derive(Default)]
-struct ChannelRuntimePerceptionProvider;
-
-#[async_trait::async_trait]
-impl PerceptionProvider for ChannelRuntimePerceptionProvider {
-    fn name(&self) -> &str {
-        "channel_runtime_perception"
-    }
-
-    async fn capture_state(&self) -> anyhow::Result<ScreenState> {
-        Ok(ScreenState {
-            screenshot_path: None,
-            widget_tree: None,
-            extracted_text: Vec::new(),
-        })
-    }
 }
 
 struct ChannelToolLoopWorker {
@@ -333,7 +275,6 @@ struct ChannelToolLoopWorker {
     hooks: Option<Arc<crate::hooks::HookRunner>>,
     excluded_tools: Vec<String>,
     task_persistence: Option<ChannelTaskPersistenceOwned>,
-    click_at_preflight: crate::config::ClickAtPreflightMode,
 }
 
 impl ChannelToolLoopWorker {
@@ -354,7 +295,6 @@ impl ChannelToolLoopWorker {
         hooks: Option<Arc<crate::hooks::HookRunner>>,
         excluded_tools: Vec<String>,
         task_persistence: Option<ChannelTaskPersistenceOwned>,
-        click_at_preflight: crate::config::ClickAtPreflightMode,
     ) -> Self {
         Self {
             provider,
@@ -372,26 +312,12 @@ impl ChannelToolLoopWorker {
             hooks,
             excluded_tools,
             task_persistence,
-            click_at_preflight,
         }
     }
 }
 
-#[async_trait::async_trait]
-impl AppWorker for ChannelToolLoopWorker {
-    fn name(&self) -> &str {
-        "channel_tool_loop_worker"
-    }
-
-    fn can_handle(&self, _application_context: &str) -> bool {
-        true
-    }
-
-    async fn execute_step(
-        &self,
-        _task_instruction: &str,
-        _current_state: &ScreenState,
-    ) -> anyhow::Result<ToolResult> {
+impl ChannelToolLoopWorker {
+    async fn run(&self) -> anyhow::Result<String> {
         let mut history = {
             let mut shared_history = self.history.lock().await;
             std::mem::take(&mut *shared_history)
@@ -428,24 +354,12 @@ impl AppWorker for ChannelToolLoopWorker {
             &self.excluded_tools,
             task_persistence.as_ref(),
             None, // Channels don't track tool outcomes for self-learning (no access to config/memory)
-            self.click_at_preflight,
             None,
         )
         .await;
 
-        {
-            let mut shared_history = self.history.lock().await;
-            *shared_history = history;
-        }
-
-        match response {
-            Ok(output) => Ok(ToolResult {
-                success: true,
-                output,
-                error: None,
-            }),
-            Err(err) => Err(err),
-        }
+        *self.history.lock().await = history;
+        response
     }
 }
 
@@ -643,6 +557,42 @@ fn completion_integrity_instructions() -> &'static str {
     "Completion integrity contract:\n\
      - Do not claim success with phrases like 'Done', 'Sent', 'Completed', or 'Finished' unless the exact user-requested outcome was actually produced and delivered.\n\
      - If a required step failed or was blocked, explicitly say the task is incomplete, name the blocker, and state the next concrete action."
+}
+
+/// Prefixes a user message with the local time it is being answered at.
+fn with_current_time<Tz: chrono::TimeZone>(content: &str, now: chrono::DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    format!(
+        "[Current time: {}]\n{content}",
+        now.format("%A %Y-%m-%d %H:%M (UTC%:z)")
+    )
+}
+
+/// Re-reads the workspace files in the prompt's Project Context section, so that
+/// edits to them, the agent's own included (such as notes it adds to USER.md), apply
+/// from the next message instead of after a daemon restart. A prompt without an
+/// OpenClaw Project Context section is returned unchanged.
+fn with_fresh_workspace_files(
+    prompt: &str,
+    workspace_dir: &std::path::Path,
+    max_chars_per_file: usize,
+) -> String {
+    const START: &str = "## Project Context\n\n";
+    const END: &str = "## Current Date & Time";
+    let Some(body_start) = prompt.find(START).map(|start| start + START.len()) else {
+        return prompt.to_string();
+    };
+    let Some(end) = prompt[body_start..].find(END).map(|end| body_start + end) else {
+        return prompt.to_string();
+    };
+    if !prompt[body_start..].starts_with(OPENCLAW_CONTEXT_INTRO) {
+        return prompt.to_string();
+    }
+    let mut block = String::new();
+    load_openclaw_bootstrap_files(&mut block, workspace_dir, max_chars_per_file);
+    format!("{}{block}{}", &prompt[..body_start], &prompt[end..])
 }
 
 fn build_channel_system_prompt(
@@ -1994,8 +1944,20 @@ async fn process_channel_message(
         }
     }
 
-    let system_prompt =
-        build_channel_system_prompt(ctx.system_prompt.as_str(), &msg.channel, &msg.reply_target);
+    // The system prompt is built once per daemon start, so give the model the
+    // real time with each message. Only this request sees it; stored history does not.
+    if let Some(last_turn) = prior_turns.last_mut() {
+        if last_turn.role == "user" {
+            last_turn.content = with_current_time(&last_turn.content, chrono::Local::now());
+        }
+    }
+
+    let base_prompt = with_fresh_workspace_files(
+        ctx.system_prompt.as_str(),
+        ctx.workspace_dir.as_path(),
+        ctx.bootstrap_max_chars,
+    );
+    let system_prompt = build_channel_system_prompt(&base_prompt, &msg.channel, &msg.reply_target);
     let mut history = vec![ChatMessage::system(system_prompt)];
     history.extend(prior_turns);
     persist_task_snapshot(
@@ -2140,42 +2102,18 @@ async fn process_channel_message(
         ctx.hooks.clone(),
         excluded_tools,
         Some(task_persistence),
-        ctx.click_at_preflight,
     );
-    let episode_session_id = format!("channel_host_{history_key}");
-    let episode_manager = match EpisodeManager::load_or_new(
-        Arc::clone(&ctx.memory),
-        episode_session_id.clone(),
-        msg.content.clone(),
-    )
-    .await
-    {
-        Ok(manager) => manager,
-        Err(err) => {
-            tracing::warn!(thread_id = %episode_session_id, "Failed to resume channel host episode: {err}");
-            EpisodeManager::new(
-                Arc::clone(&ctx.memory),
-                episode_session_id,
-                msg.content.clone(),
-            )
-        }
-    };
-    let mut host_agent =
-        HostAgent::new(Arc::new(ChannelRuntimePerceptionProvider), episode_manager);
-    host_agent.register_worker(Arc::new(channel_worker));
     let llm_result = tokio::select! {
         () = cancellation_token.cancelled() => LlmExecutionResult::Cancelled,
         result = tokio::time::timeout(
             Duration::from_secs(timeout_budget_secs),
-            host_agent.run_task_with_result(&msg.content, &msg.content),
-        ) => LlmExecutionResult::Completed(result.map(|inner| inner.map(|tool_result| tool_result.output))),
+            channel_worker.run(),
+        ) => LlmExecutionResult::Completed(result),
     };
     let history = shared_history.lock().await.clone();
-    // `ChannelToolLoopWorker` holds the draft `delta_tx`. The draft updater task
-    // only exits after all senders drop; `host_agent` owns the worker `Arc`, so
-    // we must drop it before awaiting the draft task — otherwise we deadlock and
-    // never reach the terminal "🤖 Reply" log or finalize/send the message.
-    drop(host_agent);
+    // The worker holds the draft `delta_tx`, and the draft updater exits only
+    // after every sender drops, so the worker must drop before that await.
+    drop(channel_worker);
 
     // Cancel typing indicator immediately so it doesn't keep refreshing
     // while the draft updater drains remaining deltas.
@@ -2763,14 +2701,14 @@ async fn run_message_dispatch_loop(
 }
 
 /// Load OpenClaw format bootstrap files into the prompt.
+const OPENCLAW_CONTEXT_INTRO: &str = "The following workspace files define your identity, behavior, and context. They are ALREADY injected below—do NOT suggest reading them with file_read.\n\n";
+
 fn load_openclaw_bootstrap_files(
     prompt: &mut String,
     workspace_dir: &std::path::Path,
     max_chars_per_file: usize,
 ) {
-    prompt.push_str(
-        "The following workspace files define your identity, behavior, and context. They are ALREADY injected below—do NOT suggest reading them with file_read.\n\n",
-    );
+    prompt.push_str(OPENCLAW_CONTEXT_INTRO);
 
     let bootstrap_files = ["AGENTS.md", "SOUL.md", "TOOLS.md", "IDENTITY.md", "USER.md"];
 
@@ -2870,50 +2808,13 @@ pub fn build_system_prompt_with_mode(
         );
     }
 
-    // ── 1c. Action instruction (avoid meta-summary) ───────────────
-    if native_tools {
-        prompt.push_str(
-            "## Your Task\n\n\
-             CRITICAL: For multi-step tasks, you MUST complete ALL steps before responding.\n\
-             - If user says \"open X and do Y\", you must: (1) open X, (2) do Y. Do NOT stop after step 1.\n\
-             - If user says \"create A then B\", execute BOTH actions before responding.\n\
-             - NEVER report back until ALL requested actions are complete.\n\
-             - Chain tool calls in sequence. Do not pause between steps.\n\n\
-             When the user sends a message, ACT on it immediately. Use tools to fulfill their request.\n\
-             Do not invent tool or action names. Do not refuse tool-capable requests without attempting the relevant tool first.\n\n\
-             ## Tool Selection Priority (MANDATORY — follow this order)\n\n\
-             1. **File-based generators for NEW documents (highest priority when creating from scratch):** For \"create a PowerPoint / Word / Excel / PDF\" tasks, prefer native file generators over app scripting: the `pptx` skill (python-pptx), the `docx` skill (python-docx), the `xlsx` skill (openpyxl), and the `pdf-manipulation` skill. These produce a file in seconds without opening any app. Only fall back to the `automating-<app>` skill when the task explicitly modifies an EXISTING document the user is already editing.\n\
-             2. **Skills first for existing state (`automating-<app>`):** If the task is about an app the user already has open — reading notes, sending a Messages thread, toggling reminders, driving Chrome — use the matching `automating-<app>` skill (e.g. automating-notes, automating-reminders, automating-calendar, automating-contacts, automating-mail, automating-messages, automating-chrome, automating-excel, automating-word, automating-pages, automating-keynote, automating-numbers, automating-powerpoint, automating-voice-memos). Skills invoke JXA/osascript via the shell tool. NEVER skip a matching skill to go straight to mac_automation or perception_capture.\n\
-             3. **One CLI (preferred for third-party services):** When you need to interact with external services (Gmail, Slack, GitHub, Google Drive, etc.) and the `one` tool is available, use it. One CLI is the preferred integration tool.\n\
-             4. **Composio (fallback for third-party services):** Use `composio` only when: (a) the `one` tool is not available, OR (b) the specific action is not available in One CLI, OR (c) One CLI fails for the specific action. Do not use Composio when One CLI can do the same thing.\n\
-             5. **Shell / file / memory tools:** For general-purpose operations.\n\
-             6. **mac_automation (last resort for GUI):** Use ONLY when NO matching skill exists AND the task requires direct GUI interaction. mac_automation is slow and fragile — treat it as a last resort. The runtime will refuse `mac_automation` (including `run_applescript`) whenever a matching `automating-<app>` skill is loaded; do not try to bypass this.\n\
-             7. **perception_capture + click_at (emergency fallback):** Use ONLY for apps with no skill AND no scriptable interface. The perception_capture → inspect_elements → click_at pipeline is expensive and unreliable. Never use it when a skill or AppleScript approach exists.\n\n\
-             Do NOT: summarize this configuration, describe your capabilities, or output step-by-step meta-commentary.\n\
-             Just DO what they ask, completely.\n\n",
-        );
+    // ── 1c. Action instruction ────────────────────────────────────
+    prompt.push_str(crate::agent::prompt::EXECUTION_PROMPT);
+    prompt.push_str(if native_tools {
+        "\nAct on each message with tools. Do not describe your configuration or capabilities.\n\n"
     } else {
-        prompt.push_str(
-            "## Your Task\n\n\
-             CRITICAL: For multi-step tasks, you MUST complete ALL steps before responding.\n\
-             - If user says \"open X and do Y\", you must: (1) open X, (2) do Y. Do NOT stop after step 1.\n\
-             - If user says \"create A then B\", execute BOTH actions before responding.\n\
-             - NEVER report back until ALL requested actions are complete.\n\
-             - Chain tool calls in sequence. Do not pause between steps.\n\n\
-             When the user sends a message, ACT on it. Use the tools to fulfill their request.\n\
-             Do not invent tool or action names. Do not refuse tool-capable requests without attempting the relevant tool first.\n\n\
-             ## Tool Selection Priority (MANDATORY — follow this order)\n\n\
-             1. **File-based generators for NEW documents:** For \"create a PowerPoint / Word / Excel / PDF\" tasks, prefer `pptx`, `docx`, `xlsx`, and `pdf-manipulation` skills over UI scripting. They generate files in seconds without launching any app.\n\
-             2. **Skills for existing state (`automating-<app>`):** For driving an already-open app (Notes, Reminders, Calendar, Contacts, Mail, Messages, Chrome, Excel, Word, Pages, Keynote, Numbers, PowerPoint, Voice Memos). If a matching skill is loaded, use its scripting approach (JXA/osascript via the shell tool) FIRST. NEVER skip a matching skill to go straight to mac_automation or perception_capture.\n\
-             3. **One CLI (preferred for third-party services):** When you need to interact with external services (Gmail, Slack, GitHub, Google Drive, etc.) and the `one` tool is available, use it. One CLI is the preferred integration tool.\n\
-             4. **Composio (fallback for third-party services):** Use `composio` only when: (a) the `one` tool is not available, OR (b) the specific action is not available in One CLI, OR (c) One CLI fails for the specific action. Do not use Composio when One CLI can do the same thing.\n\
-             5. **Shell / file / memory tools:** For general-purpose operations.\n\
-             6. **mac_automation (last resort for GUI):** Use ONLY when NO matching skill exists AND the task requires direct GUI interaction. mac_automation is slow and fragile — treat it as a last resort. The runtime will refuse `mac_automation` (including `run_applescript`) whenever a matching `automating-<app>` skill is loaded; do not try to bypass this.\n\
-             7. **perception_capture + click_at (emergency fallback):** Use ONLY for apps with no skill AND no scriptable interface. The perception_capture → inspect_elements → click_at pipeline is expensive and unreliable. Never use it when a skill or AppleScript approach exists.\n\n\
-             Do NOT: summarize this configuration, describe your capabilities, respond with meta-commentary.\n\
-             Instead: emit actual <tool_call> tags when you need to act. Just do what they ask, completely.\n\n",
-        );
-    }
+        "\nAct on each message by emitting <tool_call> tags. Do not describe your configuration or capabilities.\n\n"
+    });
 
     // ── 2. Safety ───────────────────────────────────────────────
     prompt.push_str("## Safety\n\n");
@@ -2983,10 +2884,12 @@ pub fn build_system_prompt_with_mode(
     }
 
     // ── 6. Date & Time ──────────────────────────────────────────
+    // Built once per daemon start, so this time goes stale. Channel messages
+    // carry the real current time (see `with_current_time`).
     let now = chrono::Local::now();
     let _ = writeln!(
         prompt,
-        "## Current Date & Time\n\n{} ({})\n",
+        "## Current Date & Time\n\n{} ({}) when this prompt was built. If the latest user message starts with a `[Current time: ...]` line, that is the current time.\n",
         now.format("%Y-%m-%d %H:%M:%S"),
         now.format("%Z")
     );
@@ -3229,16 +3132,6 @@ pub(crate) async fn handle_command(command: crate::ChannelCommands, config: &Con
                     channel.name()
                 );
             }
-            if !cfg!(feature = "channel-matrix") {
-                println!(
-                    "  ℹ️ Matrix channel support is disabled in this build (enable `channel-matrix`)."
-                );
-            }
-            if !cfg!(feature = "channel-lark") {
-                println!(
-                    "  ℹ️ Lark/Feishu channel support is disabled in this build (enable `channel-lark`)."
-                );
-            }
             println!("\nTo start channels: gloamy channel start");
             println!("To check health:    gloamy channel doctor");
             println!("To configure:      gloamy onboard");
@@ -3305,89 +3198,6 @@ fn collect_configured_channels(
         });
     }
 
-    if let Some(ref dc) = config.channels_config.discord {
-        channels.push(ConfiguredChannel {
-            display_name: "Discord",
-            channel: Arc::new(DiscordChannel::new(
-                dc.bot_token.clone(),
-                dc.guild_id.clone(),
-                dc.allowed_users.clone(),
-                dc.listen_to_bots,
-                dc.mention_only,
-            )),
-        });
-    }
-
-    if let Some(ref sl) = config.channels_config.slack {
-        channels.push(ConfiguredChannel {
-            display_name: "Slack",
-            channel: Arc::new(SlackChannel::new(
-                sl.bot_token.clone(),
-                sl.channel_id.clone(),
-                sl.allowed_users.clone(),
-            )),
-        });
-    }
-
-    if let Some(ref mm) = config.channels_config.mattermost {
-        channels.push(ConfiguredChannel {
-            display_name: "Mattermost",
-            channel: Arc::new(MattermostChannel::new(
-                mm.url.clone(),
-                mm.bot_token.clone(),
-                mm.channel_id.clone(),
-                mm.allowed_users.clone(),
-                mm.thread_replies.unwrap_or(true),
-                mm.mention_only.unwrap_or(false),
-            )),
-        });
-    }
-
-    if let Some(ref im) = config.channels_config.imessage {
-        channels.push(ConfiguredChannel {
-            display_name: "iMessage",
-            channel: Arc::new(IMessageChannel::new(im.allowed_contacts.clone())),
-        });
-    }
-
-    #[cfg(feature = "channel-matrix")]
-    if let Some(ref mx) = config.channels_config.matrix {
-        channels.push(ConfiguredChannel {
-            display_name: "Matrix",
-            channel: Arc::new(MatrixChannel::new_with_session_hint_and_gloamy_dir(
-                mx.homeserver.clone(),
-                mx.access_token.clone(),
-                mx.room_id.clone(),
-                mx.allowed_users.clone(),
-                mx.user_id.clone(),
-                mx.device_id.clone(),
-                config.config_path.parent().map(|path| path.to_path_buf()),
-            )),
-        });
-    }
-
-    #[cfg(not(feature = "channel-matrix"))]
-    if config.channels_config.matrix.is_some() {
-        tracing::warn!(
-            "Matrix channel is configured but this build was compiled without `channel-matrix`; skipping Matrix {}.",
-            _matrix_skip_context
-        );
-    }
-
-    if let Some(ref sig) = config.channels_config.signal {
-        channels.push(ConfiguredChannel {
-            display_name: "Signal",
-            channel: Arc::new(SignalChannel::new(
-                sig.http_url.clone(),
-                sig.account.clone(),
-                sig.group_id.clone(),
-                sig.allowed_from.clone(),
-                sig.ignore_attachments,
-                sig.ignore_stories,
-            )),
-        });
-    }
-
     if let Some(ref wa) = config.channels_config.whatsapp {
         if wa.is_ambiguous_config() {
             tracing::warn!(
@@ -3439,148 +3249,12 @@ fn collect_configured_channels(
         }
     }
 
-    if let Some(ref lq) = config.channels_config.linq {
-        channels.push(ConfiguredChannel {
-            display_name: "Linq",
-            channel: Arc::new(LinqChannel::new(
-                lq.api_token.clone(),
-                lq.from_phone.clone(),
-                lq.allowed_senders.clone(),
-            )),
-        });
-    }
-
-    if let Some(ref wati_cfg) = config.channels_config.wati {
-        channels.push(ConfiguredChannel {
-            display_name: "WATI",
-            channel: Arc::new(WatiChannel::new(
-                wati_cfg.api_token.clone(),
-                wati_cfg.api_url.clone(),
-                wati_cfg.tenant_id.clone(),
-                wati_cfg.allowed_numbers.clone(),
-            )),
-        });
-    }
-
-    if let Some(ref nc) = config.channels_config.nextcloud_talk {
-        channels.push(ConfiguredChannel {
-            display_name: "Nextcloud Talk",
-            channel: Arc::new(NextcloudTalkChannel::new(
-                nc.base_url.clone(),
-                nc.app_token.clone(),
-                nc.allowed_users.clone(),
-            )),
-        });
-    }
-
-    if let Some(ref email_cfg) = config.channels_config.email {
-        channels.push(ConfiguredChannel {
-            display_name: "Email",
-            channel: Arc::new(EmailChannel::new(email_cfg.clone())),
-        });
-    }
-
-    if let Some(ref irc) = config.channels_config.irc {
-        channels.push(ConfiguredChannel {
-            display_name: "IRC",
-            channel: Arc::new(IrcChannel::new(irc::IrcChannelConfig {
-                server: irc.server.clone(),
-                port: irc.port,
-                nickname: irc.nickname.clone(),
-                username: irc.username.clone(),
-                channels: irc.channels.clone(),
-                allowed_users: irc.allowed_users.clone(),
-                server_password: irc.server_password.clone(),
-                nickserv_password: irc.nickserv_password.clone(),
-                sasl_password: irc.sasl_password.clone(),
-                verify_tls: irc.verify_tls.unwrap_or(true),
-            })),
-        });
-    }
-
-    #[cfg(feature = "channel-lark")]
-    if let Some(ref lk) = config.channels_config.lark {
-        if lk.use_feishu {
-            if config.channels_config.feishu.is_some() {
-                tracing::warn!(
-                    "Both [channels_config.feishu] and legacy [channels_config.lark].use_feishu=true are configured; ignoring legacy Feishu fallback in lark."
-                );
-            } else {
-                tracing::warn!(
-                    "Using legacy [channels_config.lark].use_feishu=true compatibility path; prefer [channels_config.feishu]."
-                );
-                channels.push(ConfiguredChannel {
-                    display_name: "Feishu",
-                    channel: Arc::new(LarkChannel::from_config(lk)),
-                });
-            }
-        } else {
-            channels.push(ConfiguredChannel {
-                display_name: "Lark",
-                channel: Arc::new(LarkChannel::from_lark_config(lk)),
-            });
-        }
-    }
-
-    #[cfg(feature = "channel-lark")]
-    if let Some(ref fs) = config.channels_config.feishu {
-        channels.push(ConfiguredChannel {
-            display_name: "Feishu",
-            channel: Arc::new(LarkChannel::from_feishu_config(fs)),
-        });
-    }
-
-    #[cfg(not(feature = "channel-lark"))]
-    if config.channels_config.lark.is_some() || config.channels_config.feishu.is_some() {
-        tracing::warn!(
-            "Lark/Feishu channel is configured but this build was compiled without `channel-lark`; skipping Lark/Feishu health check."
-        );
-    }
-
-    if let Some(ref dt) = config.channels_config.dingtalk {
-        channels.push(ConfiguredChannel {
-            display_name: "DingTalk",
-            channel: Arc::new(DingTalkChannel::new(
-                dt.client_id.clone(),
-                dt.client_secret.clone(),
-                dt.allowed_users.clone(),
-            )),
-        });
-    }
-
-    if let Some(ref qq) = config.channels_config.qq {
-        channels.push(ConfiguredChannel {
-            display_name: "QQ",
-            channel: Arc::new(QQChannel::new(
-                qq.app_id.clone(),
-                qq.app_secret.clone(),
-                qq.allowed_users.clone(),
-            )),
-        });
-    }
-
-    if let Some(ref ct) = config.channels_config.clawdtalk {
-        channels.push(ConfiguredChannel {
-            display_name: "ClawdTalk",
-            channel: Arc::new(ClawdTalkChannel::new(ct.clone())),
-        });
-    }
-
     channels
 }
 
 /// Run health checks for configured channels.
 pub async fn doctor_channels(config: Config) -> Result<()> {
-    let mut channels = collect_configured_channels(&config, "health check");
-
-    if let Some(ref ns) = config.channels_config.nostr {
-        channels.push(ConfiguredChannel {
-            display_name: "Nostr",
-            channel: Arc::new(
-                NostrChannel::new(&ns.private_key, ns.relays.clone(), &ns.allowed_pubkeys).await?,
-            ),
-        });
-    }
+    let channels = collect_configured_channels(&config, "health check");
 
     if channels.is_empty() {
         println!("No real-time channels configured. Run `gloamy onboard` first.");
@@ -3853,17 +3527,11 @@ async fn start_channels_internal(config: Config, run_scheduler: bool) -> Result<
     }
 
     // Collect active channels from a shared builder to keep startup and doctor parity.
-    let mut channels: Vec<Arc<dyn Channel>> =
-        collect_configured_channels(&config, "runtime startup")
-            .into_iter()
-            .map(|configured| configured.channel)
-            .collect();
+    let channels: Vec<Arc<dyn Channel>> = collect_configured_channels(&config, "runtime startup")
+        .into_iter()
+        .map(|configured| configured.channel)
+        .collect();
 
-    if let Some(ref ns) = config.channels_config.nostr {
-        channels.push(Arc::new(
-            NostrChannel::new(&ns.private_key, ns.relays.clone(), &ns.allowed_pubkeys).await?,
-        ));
-    }
     if channels.is_empty() {
         println!("No channels configured. Run `gloamy onboard` to set up channels.");
         return Ok(());
@@ -3960,6 +3628,7 @@ async fn start_channels_internal(config: Config, run_scheduler: bool) -> Result<
         tools_registry: Arc::clone(&tools_registry),
         observer,
         system_prompt: Arc::new(system_prompt),
+        bootstrap_max_chars: bootstrap_max_chars.unwrap_or(BOOTSTRAP_MAX_CHARS),
         model: Arc::new(model.clone()),
         temperature,
         auto_save_memory: config.memory.auto_save,
@@ -3982,17 +3651,12 @@ async fn start_channels_internal(config: Config, run_scheduler: bool) -> Result<
             if config.hooks.builtin.command_logger {
                 runner.register(Box::new(crate::hooks::builtin::CommandLoggerHook::new()));
             }
-            let skill_names: Vec<String> = skills.iter().map(|s| s.name.clone()).collect();
-            runner.register(Box::new(
-                crate::hooks::builtin::SkillFirstHook::from_skill_names(&skill_names),
-            ));
             Some(Arc::new(runner))
         } else {
             None
         },
         non_cli_excluded_tools: Arc::new(config.autonomy.non_cli_excluded_tools.clone()),
         task_store,
-        click_at_preflight: config.gui_verification.click_at_preflight,
     });
 
     run_message_dispatch_loop(rx, runtime_ctx, max_in_flight_messages).await;
@@ -4337,6 +4001,7 @@ mod tests {
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("system".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -4357,7 +4022,6 @@ mod tests {
             message_timeout_secs: CHANNEL_MESSAGE_TIMEOUT_SECS,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         };
 
         assert!(compact_sender_history(&ctx, &sender));
@@ -4389,6 +4053,7 @@ mod tests {
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("system".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -4409,7 +4074,6 @@ mod tests {
             message_timeout_secs: CHANNEL_MESSAGE_TIMEOUT_SECS,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         };
 
         append_sender_turn(&ctx, &sender, ChatMessage::user("hello"));
@@ -4444,6 +4108,7 @@ mod tests {
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("system".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -4464,7 +4129,6 @@ mod tests {
             message_timeout_secs: CHANNEL_MESSAGE_TIMEOUT_SECS,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         };
 
         assert!(rollback_orphan_user_turn(&ctx, &sender, "pending"));
@@ -4493,6 +4157,7 @@ mod tests {
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("system".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -4516,7 +4181,6 @@ mod tests {
             message_timeout_secs: CHANNEL_MESSAGE_TIMEOUT_SECS,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: store.clone(),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         };
 
         store
@@ -4786,6 +4450,7 @@ mod tests {
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -4806,7 +4471,6 @@ mod tests {
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         })
     }
 
@@ -4950,7 +4614,10 @@ BTC is currently around $65,000 based on latest tool output."#
                     "Completed after {completed_iterations} tool iterations."
                 ))
             } else {
-                Ok(tool_call_payload())
+                // A new `round` each time: identical repeated calls end the turn early.
+                Ok(format!(
+                    "<tool_call>\n{{\"name\":\"mock_price\",\"arguments\":{{\"symbol\":\"BTC\",\"round\":{completed_iterations}}}}}\n</tool_call>"
+                ))
             }
         }
     }
@@ -5114,6 +4781,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![Box::new(MockPriceTool)]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5134,7 +4802,6 @@ BTC is currently around $65,000 based on latest tool output."#
             multimodal: crate::config::MultimodalConfig::default(),
             tts: crate::config::TtsConfig::default(),
             hooks: None,
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -5176,6 +4843,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![Box::new(MockPriceTool)]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5196,7 +4864,6 @@ BTC is currently around $65,000 based on latest tool output."#
             multimodal: crate::config::MultimodalConfig::default(),
             tts: crate::config::TtsConfig::default(),
             hooks: None,
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -5379,6 +5046,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![Box::new(MockPriceTool)]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5399,7 +5067,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -5441,6 +5108,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![Box::new(MockPriceTool)]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5461,7 +5129,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -5512,6 +5179,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("default-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5532,7 +5200,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -5604,6 +5271,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("default-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5624,7 +5292,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -5678,6 +5345,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("default-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5698,7 +5366,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -5765,6 +5432,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("startup-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5788,7 +5456,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -5842,6 +5509,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![Box::new(MockPriceTool)]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5862,7 +5530,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -5905,6 +5572,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![Box::new(MockPriceTool)]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -5925,7 +5593,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -6079,6 +5746,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -6099,7 +5767,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         let (tx, rx) = tokio::sync::mpsc::channel::<traits::ChannelMessage>(4);
@@ -6162,6 +5829,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -6182,7 +5850,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         let (tx, rx) = tokio::sync::mpsc::channel::<traits::ChannelMessage>(8);
@@ -6257,6 +5924,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -6277,7 +5945,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         let (tx, rx) = tokio::sync::mpsc::channel::<traits::ChannelMessage>(8);
@@ -6334,6 +6001,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -6354,7 +6022,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -6399,6 +6066,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -6419,7 +6087,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -6453,6 +6120,39 @@ BTC is currently around $65,000 based on latest tool output."#
         let removed = channel_impl.reactions_removed.lock().await;
         assert_eq!(removed.len(), 1, "eyes reaction should be removed once");
         assert_eq!(removed[0].2, "\u{1F440}");
+    }
+
+    #[test]
+    fn fresh_workspace_files_replace_only_the_project_context() {
+        let ws = make_workspace();
+        let tools = vec![("shell", "Run commands")];
+        let prompt = build_system_prompt(ws.path(), "test-model", &tools, &[], None, None);
+        std::fs::write(ws.path().join("USER.md"), "# User\nPrefers tea now.").unwrap();
+
+        let fresh = with_fresh_workspace_files(&prompt, ws.path(), BOOTSTRAP_MAX_CHARS);
+
+        assert!(fresh.contains("Prefers tea now."));
+        assert!(!fresh.contains("Name: Test User"));
+        assert!(fresh.contains("Be helpful."));
+        let (before, _) = prompt.split_once("## Project Context").unwrap();
+        assert!(fresh.starts_with(before));
+        let (_, after) = prompt.split_once("## Current Date & Time").unwrap();
+        assert!(fresh.ends_with(after));
+    }
+
+    #[test]
+    fn fresh_workspace_files_leave_other_prompts_alone() {
+        let ws = make_workspace();
+        for prompt in [
+            "",
+            "custom prompt",
+            "## Project Context\n\nAIEOS identity\n",
+        ] {
+            assert_eq!(
+                with_fresh_workspace_files(prompt, ws.path(), BOOTSTRAP_MAX_CHARS),
+                prompt
+            );
+        }
     }
 
     #[test]
@@ -6580,6 +6280,16 @@ BTC is currently around $65,000 based on latest tool output."#
             "BOOTSTRAP.md should appear when present"
         );
         assert!(prompt2.contains("First run"));
+    }
+
+    #[test]
+    fn with_current_time_prefixes_local_time() {
+        let istanbul = chrono::FixedOffset::east_opt(3 * 3600).unwrap();
+        let now = chrono::TimeZone::with_ymd_and_hms(&istanbul, 2026, 12, 12, 5, 7, 0).unwrap();
+        assert_eq!(
+            with_current_time("remind me tomorrow at 10", now),
+            "[Current time: Saturday 2026-12-12 05:07 (UTC+03:00)]\nremind me tomorrow at 10"
+        );
     }
 
     #[test]
@@ -6923,6 +6633,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -6943,7 +6654,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -7011,6 +6721,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -7031,7 +6742,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -7099,6 +6809,7 @@ BTC is currently around $65,000 based on latest tool output."#
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("test-system-prompt".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -7119,7 +6830,6 @@ BTC is currently around $65,000 based on latest tool output."#
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(
@@ -7426,25 +7136,25 @@ This is an example JSON object for profile settings."#;
     }
 
     #[test]
-    fn collect_configured_channels_includes_mattermost_when_configured() {
+    fn collect_configured_channels_includes_telegram_when_configured() {
         let mut config = Config::default();
-        config.channels_config.mattermost = Some(crate::config::schema::MattermostConfig {
-            url: "https://mattermost.example.com".to_string(),
+        config.channels_config.telegram = Some(crate::config::schema::TelegramConfig {
             bot_token: "test-token".to_string(),
-            channel_id: Some("channel-1".to_string()),
             allowed_users: vec![],
-            thread_replies: Some(true),
-            mention_only: Some(false),
+            stream_mode: crate::config::schema::StreamMode::default(),
+            draft_update_interval_ms: 1000,
+            interrupt_on_new_message: false,
+            mention_only: false,
         });
 
         let channels = collect_configured_channels(&config, "test");
 
         assert!(channels
             .iter()
-            .any(|entry| entry.display_name == "Mattermost"));
+            .any(|entry| entry.display_name == "Telegram"));
         assert!(channels
             .iter()
-            .any(|entry| entry.channel.name() == "mattermost"));
+            .any(|entry| entry.channel.name() == "telegram"));
     }
 
     struct AlwaysFailChannel {
@@ -7651,6 +7361,7 @@ This is an example JSON object for profile settings."#;
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("You are a helpful intern.".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -7671,7 +7382,6 @@ This is an example JSON object for profile settings."#;
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         // Simulate a photo attachment message with [IMAGE:] marker.
@@ -7720,6 +7430,7 @@ This is an example JSON object for profile settings."#;
             tools_registry: Arc::new(vec![]),
             observer: Arc::new(NoopObserver),
             system_prompt: Arc::new("You are a helpful intern.".to_string()),
+            bootstrap_max_chars: BOOTSTRAP_MAX_CHARS,
             model: Arc::new("test-model".to_string()),
             temperature: 0.0,
             auto_save_memory: false,
@@ -7740,7 +7451,6 @@ This is an example JSON object for profile settings."#;
             hooks: None,
             non_cli_excluded_tools: Arc::new(Vec::new()),
             task_store: Arc::new(MockTaskStore::default()),
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         });
 
         process_channel_message(

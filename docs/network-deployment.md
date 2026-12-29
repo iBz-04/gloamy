@@ -9,14 +9,12 @@ This document covers deploying Gloamy on a Raspberry Pi or other host on your lo
 | Mode | Inbound port needed? | Use case |
 |------|----------------------|----------|
 | **Telegram polling** | No | Gloamy polls Telegram API; works from anywhere |
-| **Matrix sync (including E2EE)** | No | Gloamy syncs via Matrix client API; no inbound webhook required |
-| **Discord/Slack** | No | Same — outbound only |
-| **Nostr** | No | Connects to relays via WebSocket; outbound only |
-| **Gateway webhook** | Yes | POST /webhook, /whatsapp, /linq, /nextcloud-talk need a public URL |
+| **WhatsApp Web** | No | Gloamy connects to WhatsApp over a websocket; outbound only |
+| **Gateway webhook** | Yes | POST /webhook and /whatsapp need a public URL |
 | **Gateway pairing** | Yes | If you pair clients via the gateway |
 | **Alpine/OpenRC service** | No | System-wide background service on Alpine Linux |
 
-**Key:** Telegram, Discord, Slack, and Nostr use **outbound connections** — Gloamy connects to external servers/relays. No port forwarding or public IP required.
+**Key:** Telegram and WhatsApp Web use **outbound connections** — Gloamy connects to external servers. No port forwarding or public IP required.
 
 ---
 
@@ -158,7 +156,7 @@ you have a polling conflict. Stop extra instances and restart only one daemon.
 
 ---
 
-## 5. Webhook Channels (WhatsApp, Nextcloud Talk, Custom)
+## 5. Webhook Channels (WhatsApp Cloud API, Custom)
 
 Webhook-based channels need a **public URL** so Meta (WhatsApp) or your client can POST events.
 
@@ -300,6 +298,5 @@ sudo gloamy service uninstall
 ## 8. References
 
 - [channels-reference.md](./channels-reference.md) — Channel configuration overview
-- [matrix-e2ee-guide.md](./matrix-e2ee-guide.md) — Matrix setup and encrypted-room troubleshooting
 - [hardware-peripherals-design.md](./hardware-peripherals-design.md) — Peripherals design
 - [adding-boards-and-tools.md](./adding-boards-and-tools.md) — Hardware setup and adding boards

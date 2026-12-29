@@ -3,9 +3,31 @@ use crate::providers::traits::{
     Provider, TokenUsage, ToolCall as ProviderToolCall,
 };
 use crate::tools::ToolSpec;
+use anyhow::Context;
 use async_trait::async_trait;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+const ANTHROPIC_VERSION: &str = "2023-06-01";
+/// Current models think before they answer, so the cap leaves room for both.
+const MAX_OUTPUT_TOKENS: u32 = 16_000;
+/// Long enough for a full `MAX_OUTPUT_TOKENS` reply without streaming.
+const REQUEST_TIMEOUT_SECS: u64 = 600;
+const CONNECT_TIMEOUT_SECS: u64 = 10;
+const OAUTH_BETA: &str = "oauth-2025-04-20";
+const SERVER_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+/// Models that accept `fallbacks: "default"`: the API answers a safety refusal
+/// with another model instead of returning an empty refusal.
+const SERVER_FALLBACK_MODELS: &[&str] = &[
+    "claude-fable-5-2",
+    "claude-fable-5-1",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-sonnet-5-5",
+];
+/// `print-credentials` may refresh the token over the network.
+const ANT_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct AnthropicProvider {
     credential: Option<String>,
@@ -19,7 +41,8 @@ struct ChatRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     system: Option<String>,
     messages: Vec<Message>,
-    temperature: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fallbacks: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -48,9 +71,10 @@ struct NativeChatRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     system: Option<SystemPrompt>,
     messages: Vec<NativeMessage>,
-    temperature: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<NativeToolSpec<'a>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fallbacks: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -138,6 +162,28 @@ struct AnthropicUsage {
     input_tokens: Option<u64>,
     #[serde(default)]
     output_tokens: Option<u64>,
+    #[serde(default)]
+    cache_creation_input_tokens: Option<u64>,
+    #[serde(default)]
+    cache_read_input_tokens: Option<u64>,
+}
+
+impl AnthropicUsage {
+    /// Input tokens weighted by what they cost. `input_tokens` excludes cached prompt
+    /// tokens, which Anthropic bills at 1.25x the input price to write and 0.1x to read,
+    /// so counting only `input_tokens` hides most of the spend from cost tracking.
+    fn billed_input_tokens(&self) -> Option<u64> {
+        if self.input_tokens.is_none()
+            && self.cache_creation_input_tokens.is_none()
+            && self.cache_read_input_tokens.is_none()
+        {
+            return None;
+        }
+        let uncached = self.input_tokens.unwrap_or(0);
+        let written = self.cache_creation_input_tokens.unwrap_or(0);
+        let read = self.cache_read_input_tokens.unwrap_or(0);
+        Some(uncached + (written * 5).div_ceil(4) + read.div_ceil(10))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -177,18 +223,40 @@ impl AnthropicProvider {
         token.starts_with("sk-ant-oat01-")
     }
 
-    fn apply_auth(
+    fn server_fallback(model: &str) -> Option<&'static str> {
+        SERVER_FALLBACK_MODELS.contains(&model).then_some("default")
+    }
+
+    /// A `/v1/messages` POST carrying `body`, with auth and beta headers.
+    /// Without a configured key it uses the `ant auth login` profile, the
+    /// credential the official SDKs read after an API key.
+    async fn messages_request<T: Serialize>(
         &self,
-        request: reqwest::RequestBuilder,
-        credential: &str,
-    ) -> reqwest::RequestBuilder {
-        if Self::is_setup_token(credential) {
-            request
-                .header("Authorization", format!("Bearer {credential}"))
-                .header("anthropic-beta", "oauth-2025-04-20")
-        } else {
-            request.header("x-api-key", credential)
+        body: &T,
+        model: &str,
+    ) -> anyhow::Result<reqwest::RequestBuilder> {
+        let request = self
+            .http_client()
+            .post(format!("{}/v1/messages", self.base_url))
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .json(body);
+        let mut betas = Vec::new();
+        let request = match &self.credential {
+            Some(token) if Self::is_setup_token(token) => {
+                betas.push(OAUTH_BETA);
+                request.bearer_auth(token)
+            }
+            Some(key) => request.header("x-api-key", key),
+            None => request.bearer_auth(ant_access_token().await?),
+        };
+        if Self::server_fallback(model).is_some() {
+            betas.push(SERVER_FALLBACK_BETA);
         }
+        Ok(if betas.is_empty() {
+            request
+        } else {
+            request.header("anthropic-beta", betas.join(","))
+        })
     }
 
     /// Cache system prompts larger than ~1024 tokens (3KB of text)
@@ -373,7 +441,7 @@ impl AnthropicProvider {
         let mut tool_calls = Vec::new();
 
         let usage = response.usage.map(|u| TokenUsage {
-            input_tokens: u.input_tokens,
+            input_tokens: u.billed_input_tokens(),
             output_tokens: u.output_tokens,
         });
 
@@ -417,8 +485,31 @@ impl AnthropicProvider {
     }
 
     fn http_client(&self) -> Client {
-        crate::config::build_runtime_proxy_client_with_timeouts("provider.anthropic", 120, 10)
+        crate::config::build_runtime_proxy_client_with_timeouts(
+            "provider.anthropic",
+            REQUEST_TIMEOUT_SECS,
+            CONNECT_TIMEOUT_SECS,
+        )
     }
+}
+
+async fn ant_access_token() -> anyhow::Result<String> {
+    let output = tokio::time::timeout(
+        ANT_TIMEOUT,
+        tokio::process::Command::new("ant")
+            .args(["auth", "print-credentials", "--access-token"])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .context("`ant auth print-credentials` timed out")?
+    .context("Anthropic credentials not set: set ANTHROPIC_API_KEY or run `ant auth login`")?;
+    anyhow::ensure!(
+        output.status.success(),
+        "Anthropic credentials not set: `ant auth print-credentials` failed: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
 #[async_trait]
@@ -428,35 +519,21 @@ impl Provider for AnthropicProvider {
         system_prompt: Option<&str>,
         message: &str,
         model: &str,
-        temperature: f64,
+        // Current Claude models reject sampling parameters with a 400.
+        _temperature: f64,
     ) -> anyhow::Result<String> {
-        let credential = self.credential.as_ref().ok_or_else(|| {
-            anyhow::anyhow!(
-                "Anthropic credentials not set. Set ANTHROPIC_API_KEY or ANTHROPIC_OAUTH_TOKEN (setup-token)."
-            )
-        })?;
-
         let request = ChatRequest {
             model: model.to_string(),
-            max_tokens: 4096,
+            max_tokens: MAX_OUTPUT_TOKENS,
             system: system_prompt.map(ToString::to_string),
             messages: vec![Message {
                 role: "user".to_string(),
                 content: message.to_string(),
             }],
-            temperature,
+            fallbacks: Self::server_fallback(model),
         };
 
-        let mut request = self
-            .http_client()
-            .post(format!("{}/v1/messages", self.base_url))
-            .header("anthropic-version", "2023-06-01")
-            .header("content-type", "application/json")
-            .json(&request);
-
-        request = self.apply_auth(request, credential);
-
-        let response = request.send().await?;
+        let response = self.messages_request(&request, model).await?.send().await?;
 
         if !response.status().is_success() {
             return Err(super::api_error("Anthropic", response).await);
@@ -470,14 +547,8 @@ impl Provider for AnthropicProvider {
         &self,
         request: ProviderChatRequest<'_>,
         model: &str,
-        temperature: f64,
+        _temperature: f64,
     ) -> anyhow::Result<ProviderChatResponse> {
-        let credential = self.credential.as_ref().ok_or_else(|| {
-            anyhow::anyhow!(
-                "Anthropic credentials not set. Set ANTHROPIC_API_KEY or ANTHROPIC_OAUTH_TOKEN (setup-token)."
-            )
-        })?;
-
         let (system_prompt, mut messages) = Self::convert_messages(request.messages);
 
         // Auto-cache last message if conversation is long
@@ -487,21 +558,18 @@ impl Provider for AnthropicProvider {
 
         let native_request = NativeChatRequest {
             model: model.to_string(),
-            max_tokens: 4096,
+            max_tokens: MAX_OUTPUT_TOKENS,
             system: system_prompt,
             messages,
-            temperature,
             tools: Self::convert_tools(request.tools),
+            fallbacks: Self::server_fallback(model),
         };
 
-        let req = self
-            .http_client()
-            .post(format!("{}/v1/messages", self.base_url))
-            .header("anthropic-version", "2023-06-01")
-            .header("content-type", "application/json")
-            .json(&native_request);
-
-        let response = self.apply_auth(req, credential).send().await?;
+        let response = self
+            .messages_request(&native_request, model)
+            .await?
+            .send()
+            .await?;
         if !response.status().is_success() {
             return Err(super::api_error("Anthropic", response).await);
         }
@@ -562,15 +630,14 @@ impl Provider for AnthropicProvider {
     }
 
     async fn warmup(&self) -> anyhow::Result<()> {
-        if let Some(credential) = self.credential.as_ref() {
-            let mut request = self
-                .http_client()
-                .post(format!("{}/v1/messages", self.base_url))
-                .header("anthropic-version", "2023-06-01");
-            request = self.apply_auth(request, credential);
+        if self.credential.is_some() {
             // Send a minimal request; the goal is TLS + HTTP/2 setup, not a valid response.
             // Anthropic has no lightweight GET endpoint, so we accept any non-network error.
-            let _ = request.send().await?;
+            let _ = self
+                .messages_request(&serde_json::json!({}), "")
+                .await?
+                .send()
+                .await?;
         }
         Ok(())
     }
@@ -651,58 +718,54 @@ mod tests {
         assert!(!AnthropicProvider::is_setup_token("sk-ant-api-key"));
     }
 
-    #[test]
-    fn apply_auth_uses_bearer_and_beta_for_setup_tokens() {
-        let provider = AnthropicProvider::new(None);
-        let request = provider
-            .apply_auth(
-                provider
-                    .http_client()
-                    .get("https://api.anthropic.com/v1/models"),
-                "sk-ant-oat01-test-token",
-            )
+    async fn built_request(credential: &str, model: &str) -> reqwest::Request {
+        AnthropicProvider::new(Some(credential))
+            .messages_request(&serde_json::json!({}), model)
+            .await
+            .expect("request should build")
             .build()
-            .expect("request should build");
+            .expect("request should build")
+    }
 
+    fn header<'a>(request: &'a reqwest::Request, name: &str) -> Option<&'a str> {
+        request.headers().get(name).and_then(|v| v.to_str().ok())
+    }
+
+    #[tokio::test]
+    async fn setup_tokens_use_bearer_and_oauth_beta() {
+        let request = built_request("sk-ant-oat01-test-token", "claude-opus-4-8").await;
         assert_eq!(
-            request
-                .headers()
-                .get("authorization")
-                .and_then(|v| v.to_str().ok()),
+            header(&request, "authorization"),
             Some("Bearer sk-ant-oat01-test-token")
         );
+        assert_eq!(header(&request, "anthropic-beta"), Some(OAUTH_BETA));
+        assert!(header(&request, "x-api-key").is_none());
+    }
+
+    #[tokio::test]
+    async fn api_keys_use_x_api_key_without_beta() {
+        let request = built_request("sk-ant-api-key", "claude-opus-4-8").await;
+        assert_eq!(header(&request, "x-api-key"), Some("sk-ant-api-key"));
+        assert!(header(&request, "authorization").is_none());
+        assert!(header(&request, "anthropic-beta").is_none());
+    }
+
+    #[tokio::test]
+    async fn fallback_models_send_one_combined_beta_header() {
+        let request = built_request("sk-ant-oat01-test-token", "claude-opus-5-5").await;
         assert_eq!(
-            request
-                .headers()
-                .get("anthropic-beta")
-                .and_then(|v| v.to_str().ok()),
-            Some("oauth-2025-04-20")
+            header(&request, "anthropic-beta"),
+            Some("oauth-2025-04-20,server-side-fallback-2026-07-01")
         );
-        assert!(request.headers().get("x-api-key").is_none());
     }
 
     #[test]
-    fn apply_auth_uses_x_api_key_for_regular_tokens() {
-        let provider = AnthropicProvider::new(None);
-        let request = provider
-            .apply_auth(
-                provider
-                    .http_client()
-                    .get("https://api.anthropic.com/v1/models"),
-                "sk-ant-api-key",
-            )
-            .build()
-            .expect("request should build");
-
+    fn server_fallback_only_for_supported_models() {
         assert_eq!(
-            request
-                .headers()
-                .get("x-api-key")
-                .and_then(|v| v.to_str().ok()),
-            Some("sk-ant-api-key")
+            AnthropicProvider::server_fallback("claude-opus-5-5"),
+            Some("default")
         );
-        assert!(request.headers().get("authorization").is_none());
-        assert!(request.headers().get("anthropic-beta").is_none());
+        assert_eq!(AnthropicProvider::server_fallback("claude-opus-4-8"), None);
     }
 
     #[tokio::test]
@@ -724,7 +787,7 @@ mod tests {
                 role: "user".to_string(),
                 content: "hello".to_string(),
             }],
-            temperature: 0.7,
+            fallbacks: None,
         };
         let json = serde_json::to_string(&req).unwrap();
         assert!(
@@ -745,7 +808,7 @@ mod tests {
                 role: "user".to_string(),
                 content: "hello".to_string(),
             }],
-            temperature: 0.7,
+            fallbacks: None,
         };
         let json = serde_json::to_string(&req).unwrap();
         assert!(json.contains("\"system\":\"You are Gloamy\""));
@@ -778,18 +841,17 @@ mod tests {
     }
 
     #[test]
-    fn temperature_range_serializes() {
-        for temp in [0.0, 0.5, 1.0, 2.0] {
-            let req = ChatRequest {
-                model: "claude-3-opus".to_string(),
-                max_tokens: 4096,
-                system: None,
-                messages: vec![],
-                temperature: temp,
-            };
-            let json = serde_json::to_string(&req).unwrap();
-            assert!(json.contains(&format!("{temp}")));
-        }
+    fn requests_send_no_sampling_parameters() {
+        let req = ChatRequest {
+            model: "claude-opus-5-5".to_string(),
+            max_tokens: MAX_OUTPUT_TOKENS,
+            system: None,
+            messages: vec![],
+            fallbacks: Some("default"),
+        };
+        let json = serde_json::to_string(&req).unwrap();
+        assert!(!json.contains("temperature"));
+        assert!(json.contains(r#""fallbacks":"default""#));
     }
 
     #[test]
@@ -1154,8 +1216,8 @@ mod tests {
                     cache_control: None,
                 }],
             }],
-            temperature: 0.7,
             tools: None,
+            fallbacks: None,
         };
 
         let json = serde_json::to_string(&req).unwrap();
@@ -1338,6 +1400,22 @@ mod tests {
         );
 
         server_handle.abort();
+    }
+
+    #[test]
+    fn native_response_counts_cached_tokens_at_billed_weight() {
+        let json = r#"{
+            "content": [{"type": "text", "text": "Hello"}],
+            "usage": {"input_tokens": 2, "cache_creation_input_tokens": 400,
+                      "cache_read_input_tokens": 10000, "output_tokens": 75}
+        }"#;
+        let resp: NativeChatResponse = serde_json::from_str(json).unwrap();
+        let usage = AnthropicProvider::parse_native_response(resp)
+            .usage
+            .unwrap();
+        // 2 uncached + 400 written at 1.25x + 10000 read at 0.1x.
+        assert_eq!(usage.input_tokens, Some(2 + 500 + 1000));
+        assert_eq!(usage.output_tokens, Some(75));
     }
 
     #[test]

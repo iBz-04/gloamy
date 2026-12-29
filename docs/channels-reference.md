@@ -2,29 +2,11 @@
 
 This document is the canonical reference for channel configuration in Gloamy.
 
-For encrypted Matrix rooms, also read the dedicated runbook:
-- [Matrix E2EE Guide](./matrix-e2ee-guide.md)
-
 ## Quick Paths
 
 - Need a full config reference by channel: jump to [Per-Channel Config Examples](#4-per-channel-config-examples).
 - Need a no-response diagnosis flow: jump to [Troubleshooting Checklist](#6-troubleshooting-checklist).
-- Need Matrix encrypted-room help: use [Matrix E2EE Guide](./matrix-e2ee-guide.md).
-- Need Nextcloud Talk bot setup: use [Nextcloud Talk Setup](./nextcloud-talk-setup.md).
 - Need deployment/network assumptions (polling vs webhook): use [Network Deployment](./network-deployment.md).
-
-## FAQ: Matrix setup passes but no reply
-
-This is the most common symptom (same class as issue #499). Check these in order:
-
-1. **Allowlist mismatch**: `allowed_users` does not include the sender (or is empty).
-2. **Wrong room target**: bot is not joined to the configured `room_id` / alias target room.
-3. **Token/account mismatch**: token is valid but belongs to another Matrix account.
-4. **E2EE device identity gap**: `whoami` does not return `device_id` and config does not provide one.
-5. **Key sharing/trust gap**: room keys were not shared to the bot device, so encrypted events cannot be decrypted.
-6. **Stale runtime state**: config changed but `gloamy daemon` was not restarted.
-
----
 
 ## 1. Configuration Namespace
 
@@ -37,9 +19,9 @@ cli = true
 
 Each channel is enabled by creating its sub-table (for example, `[channels_config.telegram]`).
 
-## In-Chat Runtime Model Switching (Telegram / Discord)
+## In-Chat Runtime Model Switching (Telegram)
 
-When running `gloamy channel start` (or daemon mode), Telegram and Discord now support sender-scoped runtime switching:
+When running `gloamy channel start` (or daemon mode), Telegram supports sender-scoped runtime switching:
 
 - `/models` — show available providers and current selection
 - `/models <provider>` — switch provider for the current sender session
@@ -68,60 +50,14 @@ Operational notes:
 
 - Marker parsing applies to user-role messages before provider calls.
 - Provider capability is enforced at runtime: if the selected provider does not support vision, the request fails with a structured capability error (`capability=vision`).
-- Linq webhook `media` parts with `image/*` MIME type are automatically converted to this marker format.
-
-## Channel Matrix
-
-### Build Feature Toggles (`channel-matrix`, `channel-lark`)
-
-Matrix and Lark support are controlled at compile time.
-
-- Default builds are lean (`default = []`) and do not include Matrix/Lark.
-- Typical local check with only hardware support:
-
-```bash
-cargo check --features hardware
-```
-
-- Enable Matrix explicitly when needed:
-
-```bash
-cargo check --features hardware,channel-matrix
-```
-
-- Enable Lark explicitly when needed:
-
-```bash
-cargo check --features hardware,channel-lark
-```
-
-If `[channels_config.matrix]`, `[channels_config.lark]`, or `[channels_config.feishu]` is present but the corresponding feature is not compiled in, `gloamy channel list`, `gloamy channel doctor`, and `gloamy channel start` will report that the channel is intentionally skipped for this build.
-
----
 
 ## 2. Delivery Modes at a Glance
 
-| Channel | Receive mode | Public inbound port required? |
 |---|---|---|
 | CLI | local stdin/stdout | No |
 | Telegram | polling | No |
-| Discord | gateway/websocket | No |
-| Slack | events API | No (token-based channel flow) |
-| Mattermost | polling | No |
-| Matrix | sync API (supports E2EE) | No |
-| Signal | signal-cli HTTP bridge | No (local bridge endpoint) |
 | WhatsApp | webhook (Cloud API) or websocket (Web mode) | Cloud API: Yes (public HTTPS callback), Web mode: No |
-| Nextcloud Talk | webhook (`/nextcloud-talk`) | Yes (public HTTPS callback) |
 | Webhook | gateway endpoint (`/webhook`) | Usually yes |
-| Email | IMAP polling + SMTP send | No |
-| IRC | IRC socket | No |
-| Lark | websocket (default) or webhook | Webhook mode only |
-| Feishu | websocket (default) or webhook | Webhook mode only |
-| DingTalk | stream mode | No |
-| QQ | bot gateway | No |
-| Linq | webhook (`/linq`) | Yes (public HTTPS callback) |
-| iMessage | local integration | No |
-| Nostr | relay websocket (NIP-04 / NIP-17) | No |
 
 ---
 
@@ -135,12 +71,8 @@ For channels with inbound sender allowlists:
 
 Field names differ by channel:
 
-- `allowed_users` (Telegram/Discord/Slack/Mattermost/Matrix/IRC/Lark/Feishu/DingTalk/QQ/Nextcloud Talk)
-- `allowed_from` (Signal)
+- `allowed_users` (Telegram)
 - `allowed_numbers` (WhatsApp)
-- `allowed_senders` (Email/Linq)
-- `allowed_contacts` (iMessage)
-- `allowed_pubkeys` (Nostr)
 
 ---
 
@@ -178,74 +110,12 @@ Telegram notes:
 - `tts.voice_reply_mode = "voice_only"` suppresses the text reply for inbound voice messages and sends only the synthesized voice note.
 - `tts.voice_reply_mode = "voice_plus_text"` keeps the normal text reply and adds a synthesized voice note after it.
 
-### 4.2 Discord
-
-```toml
-[channels_config.discord]
-bot_token = "discord-bot-token"
-guild_id = "123456789012345678"   # optional
-allowed_users = ["*"]
-listen_to_bots = false
-mention_only = false
-```
-
-### 4.3 Slack
-
-```toml
-[channels_config.slack]
-bot_token = "xoxb-..."
-app_token = "xapp-..."             # optional
-channel_id = "C1234567890"         # optional: single channel; omit or "*" for all accessible channels
-allowed_users = ["*"]
-```
-
-Slack listen behavior:
-
-- `channel_id = "C123..."`: listen only on that channel.
-- `channel_id = "*"` or omitted: auto-discover and listen across all accessible channels.
-
-### 4.4 Mattermost
-
-```toml
-[channels_config.mattermost]
-url = "https://mm.example.com"
-bot_token = "mattermost-token"
-channel_id = "channel-id"          # required for listening
-allowed_users = ["*"]
-```
-
-### 4.5 Matrix
-
-```toml
-[channels_config.matrix]
-homeserver = "https://matrix.example.com"
-access_token = "syt_..."
-user_id = "@gloamy:matrix.example.com"   # optional, recommended for E2EE
-device_id = "DEVICEID123"                  # optional, recommended for E2EE
-room_id = "!room:matrix.example.com"       # or room alias (#ops:matrix.example.com)
-allowed_users = ["*"]
-```
-
-See [Matrix E2EE Guide](./matrix-e2ee-guide.md) for encrypted-room troubleshooting.
-
-### 4.6 Signal
-
-```toml
-[channels_config.signal]
-http_url = "http://127.0.0.1:8686"
-account = "+1234567890"
-group_id = "dm"                    # optional: "dm" / group id / omitted
-allowed_from = ["*"]
-ignore_attachments = false
-ignore_stories = true
-```
-
-### 4.7 WhatsApp
+### 4.2 WhatsApp
 
 Gloamy supports two WhatsApp backends:
 
 - **Cloud API mode** (`phone_number_id` + `access_token` + `verify_token`)
-- **WhatsApp Web mode** (`session_path`, requires build flag `--features whatsapp-web`)
+- **WhatsApp Web mode** (`session_path`, built in by default through the `whatsapp-web` feature)
 
 Cloud API mode:
 
@@ -270,11 +140,11 @@ allowed_numbers = ["*"]
 
 Notes:
 
-- Build with `cargo build --features whatsapp-web` (or equivalent run command).
+- The `whatsapp-web` feature is on by default. Build with `cargo build --no-default-features` to leave it out.
 - Keep `session_path` on persistent storage to avoid relinking after restart.
 - Reply routing uses the originating chat JID, so direct and group replies work correctly.
 
-### 4.8 Webhook Channel Config (Gateway)
+### 4.3 Webhook Channel Config (Gateway)
 
 `channels_config.webhook` enables webhook-specific gateway behavior.
 
@@ -285,210 +155,6 @@ secret = "optional-shared-secret"
 ```
 
 Run with gateway/daemon and verify `/health`.
-
-### 4.9 Email
-
-```toml
-[channels_config.email]
-imap_host = "imap.example.com"
-imap_port = 993
-imap_folder = "INBOX"
-smtp_host = "smtp.example.com"
-smtp_port = 465
-smtp_tls = true
-username = "bot@example.com"
-password = "email-password"
-from_address = "bot@example.com"
-poll_interval_secs = 60
-allowed_senders = ["*"]
-```
-
-### 4.10 IRC
-
-```toml
-[channels_config.irc]
-server = "irc.libera.chat"
-port = 6697
-nickname = "gloamy-bot"
-username = "gloamy"              # optional
-channels = ["#gloamy"]
-allowed_users = ["*"]
-server_password = ""                # optional
-nickserv_password = ""              # optional
-sasl_password = ""                  # optional
-verify_tls = true
-```
-
-### 4.11 Lark
-
-```toml
-[channels_config.lark]
-app_id = "cli_xxx"
-app_secret = "xxx"
-encrypt_key = ""                    # optional
-verification_token = ""             # optional
-allowed_users = ["*"]
-mention_only = false              # optional: require @mention in groups (DMs always allowed)
-use_feishu = false
-receive_mode = "websocket"          # or "webhook"
-port = 8081                          # required for webhook mode
-```
-
-### 4.12 Feishu
-
-```toml
-[channels_config.feishu]
-app_id = "cli_xxx"
-app_secret = "xxx"
-encrypt_key = ""                    # optional
-verification_token = ""             # optional
-allowed_users = ["*"]
-receive_mode = "websocket"          # or "webhook"
-port = 8081                          # required for webhook mode
-```
-
-Migration note:
-
-- Legacy config `[channels_config.lark] use_feishu = true` is still supported for backward compatibility.
-- Prefer `[channels_config.feishu]` for new setups.
-
-### 4.13 Nostr
-
-```toml
-[channels_config.nostr]
-private_key = "nsec1..."                   # hex or nsec bech32 (encrypted at rest)
-# relays default to relay.damus.io, nos.lol, relay.primal.net, relay.snort.social
-# relays = ["wss://relay.damus.io", "wss://nos.lol"]
-allowed_pubkeys = ["hex-or-npub"]          # empty = deny all, "*" = allow all
-```
-
-Nostr supports both NIP-04 (legacy encrypted DMs) and NIP-17 (gift-wrapped private messages).
-Replies automatically use the same protocol the sender used. The private key is encrypted at rest
-via the `SecretStore` when `secrets.encrypt = true` (the default).
-
-Interactive onboarding support:
-
-```bash
-gloamy onboard --interactive
-```
-
-The wizard now includes dedicated **Lark** and **Feishu** steps with:
-
-- credential verification against official Open Platform auth endpoint
-- receive mode selection (`websocket` or `webhook`)
-- optional webhook verification token prompt (recommended for stronger callback authenticity checks)
-
-Runtime token behavior:
-
-- `tenant_access_token` is cached with a refresh deadline based on `expire`/`expires_in` from the auth response.
-- send requests automatically retry once after token invalidation when Feishu/Lark returns either HTTP `401` or business error code `99991663` (`Invalid access token`).
-- if the retry still returns token-invalid responses, the send call fails with the upstream status/body for easier troubleshooting.
-
-### 4.14 DingTalk
-
-```toml
-[channels_config.dingtalk]
-client_id = "ding-app-key"
-client_secret = "ding-app-secret"
-allowed_users = ["*"]
-```
-
-### 4.15 QQ
-
-```toml
-[channels_config.qq]
-app_id = "qq-app-id"
-app_secret = "qq-app-secret"
-allowed_users = ["*"]
-```
-
-### 4.16 Nextcloud Talk
-
-```toml
-[channels_config.nextcloud_talk]
-base_url = "https://cloud.example.com"
-app_token = "nextcloud-talk-app-token"
-webhook_secret = "optional-webhook-secret"  # optional but recommended
-allowed_users = ["*"]
-```
-
-Notes:
-
-- Inbound webhook endpoint: `POST /nextcloud-talk`.
-- Signature verification uses `X-Nextcloud-Talk-Random` and `X-Nextcloud-Talk-Signature`.
-- If `webhook_secret` is set, invalid signatures are rejected with `401`.
-- `GLOAMY_NEXTCLOUD_TALK_WEBHOOK_SECRET` overrides config secret.
-- See [nextcloud-talk-setup.md](./nextcloud-talk-setup.md) for a full runbook.
-
-### 4.16 Linq
-
-```toml
-[channels_config.linq]
-api_token = "linq-partner-api-token"
-from_phone = "+15551234567"
-signing_secret = "optional-webhook-signing-secret"  # optional but recommended
-allowed_senders = ["*"]
-```
-
-Notes:
-
-- Linq uses the Partner V3 API for iMessage, RCS, and SMS.
-- Inbound webhook endpoint: `POST /linq`.
-- Signature verification uses `X-Webhook-Signature` (HMAC-SHA256) and `X-Webhook-Timestamp`.
-- If `signing_secret` is set, invalid or stale (>300s) signatures are rejected.
-- `GLOAMY_LINQ_SIGNING_SECRET` overrides config secret.
-- `allowed_senders` uses E.164 phone number format (e.g. `+1234567890`).
-
-### 4.18 WATI (WhatsApp Team Inbox)
-
-```toml
-[channels_config.wati]
-api_token = "wati-api-token"
-api_url = "https://live-mt-server.wati.io"  # Or your WATI server URL
-tenant_id = "optional-tenant-id"            # For multi-tenant setups
-allowed_numbers = ["*"]
-```
-
-**Configuration:**
-
-| Key | Required | Description |
-|-----|----------|-------------|
-| `api_token` | Yes | WATI API authentication token |
-| `api_url` | Yes | WATI API base URL |
-| `tenant_id` | No | Tenant identifier for multi-tenant accounts |
-| `allowed_numbers` | Recommended | Allowed sender phone numbers (`[]` = deny all, `"*"` = allow all) |
-
-Notes:
-
-- WATI provides a WhatsApp Business API with team collaboration features.
-- Similar to WhatsApp Cloud API but WATI-specific endpoints and features.
-- Webhook endpoint: `POST /wati`.
-- Phone numbers should be in E.164 format (e.g., `+1234567890`).
-
-### 4.19 ClawdTalk
-
-```toml
-[channels_config.clawdtalk]
-api_key = "clawdtalk-api-key"
-webhook_secret = "optional-webhook-secret"
-allowed_agents = ["*"]
-```
-
-**Configuration:**
-
-| Key | Required | Description |
-|-----|----------|-------------|
-| `api_key` | Yes | ClawdTalk API key for authentication |
-| `webhook_secret` | No | Secret for webhook signature verification |
-| `allowed_agents` | Recommended | Allowed agent IDs (`[]` = deny all, `"*"` = allow all) |
-
-Notes:
-
-- **Internal channel** for inter-agent communication within a Gloamy deployment.
-- Enables agent-to-agent messaging for coordination and delegation.
-- Used for multi-agent workflows where one agent needs to message another.
-- Webhook endpoint: `POST /clawdtalk`.
-- Agents are identified by their configured agent name in `[agents.<name>]`.
 
 ---
 
@@ -513,15 +179,12 @@ gloamy daemon
 If a channel appears connected but does not respond:
 
 1. Confirm the sender identity is allowed by the correct allowlist field.
-2. Confirm bot account membership/permissions in target room/channel.
+2. Confirm the bot account can read and reply in the target chat.
 3. Confirm tokens/secrets are valid (and not expired/revoked).
 4. Confirm transport mode assumptions:
    - polling/websocket channels do not need public inbound HTTP
    - webhook channels do need reachable HTTPS callback
 5. Restart `gloamy daemon` after config changes.
-
-For Matrix encrypted rooms specifically, use:
-- [Matrix E2EE Guide](./matrix-e2ee-guide.md)
 
 ---
 
@@ -538,7 +201,7 @@ RUST_LOG=info gloamy daemon 2>&1 | tee /tmp/gloamy.log
 Then filter channel/gateway events:
 
 ```bash
-rg -n "Matrix|Telegram|Discord|Slack|Mattermost|Signal|WhatsApp|Email|IRC|Lark|DingTalk|QQ|iMessage|Nostr|Webhook|Channel" /tmp/gloamy.log
+rg -n "Telegram|WhatsApp|Webhook|Channel" /tmp/gloamy.log
 ```
 
 ### 7.2 Keyword table
@@ -546,21 +209,8 @@ rg -n "Matrix|Telegram|Discord|Slack|Mattermost|Signal|WhatsApp|Email|IRC|Lark|D
 | Component | Startup / healthy signal | Authorization / policy signal | Transport / failure signal |
 |---|---|---|---|
 | Telegram | `Telegram channel listening for messages...` | `Telegram: ignoring message from unauthorized user:` | `Telegram poll error:` / `Telegram parse error:` / `Telegram polling conflict (409):` |
-| Discord | `Discord: connected and identified` | `Discord: ignoring message from unauthorized user:` | `Discord: received Reconnect (op 7)` / `Discord: received Invalid Session (op 9)` |
-| Slack | `Slack channel listening on #` / `Slack channel_id not set (or '*'); listening across all accessible channels.` | `Slack: ignoring message from unauthorized user:` | `Slack poll error:` / `Slack parse error:` / `Slack channel discovery failed:` |
-| Mattermost | `Mattermost channel listening on` | `Mattermost: ignoring message from unauthorized user:` | `Mattermost poll error:` / `Mattermost parse error:` |
-| Matrix | `Matrix channel listening on room` / `Matrix room ... is encrypted; E2EE decryption is enabled via matrix-sdk.` | `Matrix whoami failed; falling back to configured session hints for E2EE session restore:` / `Matrix whoami failed while resolving listener user_id; using configured user_id hint:` | `Matrix sync error: ... retrying...` |
-| Signal | `Signal channel listening via SSE on` | (allowlist checks are enforced by `allowed_from`) | `Signal SSE returned ...` / `Signal SSE connect error:` |
 | WhatsApp (channel) | `WhatsApp channel active (webhook mode).` / `WhatsApp Web connected successfully` | `WhatsApp: ignoring message from unauthorized number:` / `WhatsApp Web: message from ... not in allowed list` | `WhatsApp send failed:` / `WhatsApp Web stream error:` |
 | Webhook / WhatsApp (gateway) | `WhatsApp webhook verified successfully` | `Webhook: rejected — not paired / invalid bearer token` / `Webhook: rejected request — invalid or missing X-Webhook-Secret` / `WhatsApp webhook verification failed — token mismatch` | `Webhook JSON parse error:` |
-| Email | `Email polling every ...` / `Email sent to ...` | `Blocked email from ...` | `Email poll failed:` / `Email poll task panicked:` |
-| IRC | `IRC channel connecting to ...` / `IRC registered as ...` | (allowlist checks are enforced by `allowed_users`) | `IRC SASL authentication failed (...)` / `IRC server does not support SASL...` / `IRC nickname ... is in use, trying ...` |
-| Lark / Feishu | `Lark: WS connected` / `Lark event callback server listening on` | `Lark WS: ignoring ... (not in allowed_users)` / `Lark: ignoring message from unauthorized user:` | `Lark: ping failed, reconnecting` / `Lark: heartbeat timeout, reconnecting` / `Lark: WS read error:` |
-| DingTalk | `DingTalk: connected and listening for messages...` | `DingTalk: ignoring message from unauthorized user:` | `DingTalk WebSocket error:` / `DingTalk: message channel closed` |
-| QQ | `QQ: connected and identified` | `QQ: ignoring C2C message from unauthorized user:` / `QQ: ignoring group message from unauthorized user:` | `QQ: received Reconnect (op 7)` / `QQ: received Invalid Session (op 9)` / `QQ: message channel closed` |
-| Nextcloud Talk (gateway) | `POST /nextcloud-talk — Nextcloud Talk bot webhook` | `Nextcloud Talk webhook signature verification failed` / `Nextcloud Talk: ignoring message from unauthorized actor:` | `Nextcloud Talk send failed:` / `LLM error for Nextcloud Talk message:` |
-| iMessage | `iMessage channel listening (AppleScript bridge)...` | (contact allowlist enforced by `allowed_contacts`) | `iMessage poll error:` |
-| Nostr | `Nostr channel listening as npub1...` | `Nostr: ignoring NIP-04 message from unauthorized pubkey:` / `Nostr: ignoring NIP-17 message from unauthorized pubkey:` | `Failed to decrypt NIP-04 message:` / `Failed to unwrap NIP-17 gift wrap:` / `Nostr relay pool shut down` |
 
 ### 7.3 Runtime supervisor keywords
 

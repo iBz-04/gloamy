@@ -316,13 +316,10 @@ Channel webhooks receive events at:
 
 | Channel | Endpoint |
 |---------|----------|
-| Telegram | `POST /telegram` |
-| Discord | `POST /discord` |
-| Slack | `POST /slack` |
-| WhatsApp | `POST /whatsapp` |
-| Linq | `POST /linq` |
-| Nextcloud Talk | `POST /nextcloud-talk` |
-| WATI | `POST /wati` |
+| Webhook | `POST /webhook` |
+| WhatsApp (Cloud API) | `GET /whatsapp` (verification), `POST /whatsapp` (messages) |
+
+Telegram and WhatsApp Web connect outbound and need no webhook endpoint.
 
 ---
 

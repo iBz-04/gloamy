@@ -1,7 +1,7 @@
 use parking_lot::Mutex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -122,7 +122,6 @@ impl Default for SecurityPolicy {
                 "head".into(),
                 "tail".into(),
                 "date".into(),
-                "osascript".into(),
                 "sleep".into(),
             ],
             forbidden_paths: vec![
@@ -165,7 +164,6 @@ impl Default for SecurityPolicy {
                 "head".into(),
                 "tail".into(),
                 "date".into(),
-                "osascript".into(),
                 "sleep".into(),
             ])),
             live_allowed_commands_overridden: Arc::new(AtomicBool::new(false)),
@@ -178,8 +176,24 @@ impl Default for SecurityPolicy {
     }
 }
 
+/// The user's home folder. Windows sets `USERPROFILE` and usually no `HOME`.
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .find(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Whether `path` is `folder` or lies inside it, ignoring case where the file system
+/// usually does, so `~/.SSH` does not get around a block on `~/.ssh`.
+fn is_inside(path: &Path, folder: &Path) -> bool {
+    if cfg!(any(windows, target_os = "macos")) {
+        let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        lower(path).starts_with(lower(folder))
+    } else {
+        path.starts_with(folder)
+    }
 }
 
 /// Env vars permitted in `$VAR` / `"$VAR/..."` patterns for shell policy checks.
@@ -678,11 +692,7 @@ fn contains_unquoted_single_ampersand(command: &str) -> bool {
                 match ch {
                     '\'' => quote = QuoteState::Single,
                     '"' => quote = QuoteState::Double,
-                    '&' => {
-                        if chars.next_if_eq(&'&').is_none() {
-                            return true;
-                        }
-                    }
+                    '&' if chars.next_if_eq(&'&').is_none() => return true,
                     _ => {}
                 }
             }
@@ -937,8 +947,23 @@ fn strip_wrapping_quotes(token: &str) -> &str {
     token.trim_matches(|c| c == '"' || c == '\'')
 }
 
+/// Whether `path` names its own root, so joining it to a folder leaves that folder.
+///
+/// On Windows this is wider than `Path::is_absolute`, which is false for `/etc`,
+/// `\Windows` and `C:file`.
+pub(crate) fn is_rooted_path(path: &Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(_) | Component::RootDir)
+    )
+}
+
 fn looks_like_path(candidate: &str) -> bool {
     candidate.starts_with('/')
+        || matches!(
+            Path::new(candidate).components().next(),
+            Some(Component::Prefix(_))
+        )
         || candidate.starts_with("./")
         || candidate.starts_with("../")
         || candidate.starts_with('~')
@@ -1277,7 +1302,6 @@ impl SecurityPolicy {
             "xdg-open",
             "xclip",
             "xsel",
-            "osascript",
             "sleep",
             "watch",
             "timeout",
@@ -1631,9 +1655,17 @@ impl SecurityPolicy {
     /// - Blocks single `&` background chaining (`&&` remains supported)
     /// - Blocks shell redirections (`<`, `>`, `>>`) that can bypass path policy
     /// - Blocks dangerous arguments (e.g. `find -exec`, `git config`)
+    ///
+    /// With full autonomy and a `*` allowlist there is no allowlist for these
+    /// gates to protect, so any non-empty command is allowed. Risk gates in
+    /// `validate_command_execution` and `forbidden_path_argument` still apply.
     pub fn is_command_allowed(&self, command: &str) -> bool {
         if self.autonomy == AutonomyLevel::ReadOnly {
             return false;
+        }
+
+        if self.allows_any_command() {
+            return !command.trim().is_empty();
         }
 
         // Strip heredoc bodies before character-level checks so script content
@@ -1817,7 +1849,7 @@ impl SecurityPolicy {
         // Block path traversal: check for ".." as a path component
         if Path::new(path)
             .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
+            .any(|c| matches!(c, Component::ParentDir))
         {
             return false;
         }
@@ -1838,14 +1870,14 @@ impl SecurityPolicy {
         let expanded_path = expand_user_path(path);
 
         // Block absolute paths when workspace_only is set
-        if self.workspace_only && expanded_path.is_absolute() {
+        if self.workspace_only && is_rooted_path(&expanded_path) {
             return false;
         }
 
         // Block forbidden paths using path-component-aware matching
         for forbidden in &self.forbidden_paths {
             let forbidden_path = expand_user_path(forbidden);
-            if expanded_path.starts_with(forbidden_path) {
+            if is_inside(&expanded_path, &forbidden_path) {
                 return false;
             }
         }
@@ -1880,7 +1912,7 @@ impl SecurityPolicy {
         // prevent symlink escapes and sensitive directory access.
         for forbidden in &self.forbidden_paths {
             let forbidden_path = expand_user_path(forbidden);
-            if resolved.starts_with(&forbidden_path) {
+            if is_inside(resolved, &forbidden_path) {
                 return false;
             }
         }
@@ -1981,6 +2013,15 @@ impl SecurityPolicy {
         *live_commands = commands;
         self.live_allowed_commands_overridden
             .store(true, Ordering::Relaxed);
+    }
+
+    /// True for full autonomy with a `*` allowlist entry: every command name is allowed.
+    fn allows_any_command(&self) -> bool {
+        self.autonomy == AutonomyLevel::Full
+            && self
+                .allowed_commands_snapshot()
+                .iter()
+                .any(|allowed| strip_wrapping_quotes(allowed).trim() == "*")
     }
 
     /// Snapshot the current runtime allowlist.
@@ -2277,6 +2318,45 @@ mod tests {
     }
 
     #[test]
+    fn full_wildcard_policy_allows_shell_syntax() {
+        let p = SecurityPolicy {
+            autonomy: AutonomyLevel::Full,
+            allowed_commands: vec!["*".into()],
+            ..SecurityPolicy::default()
+        };
+
+        assert!(p.is_command_allowed("tapo schema 2>&1 | head -60; echo ---"));
+        assert!(p.is_command_allowed("echo \"$(date)\" > out.txt"));
+        assert!(p.is_command_allowed("git config user.name gloamy_bot"));
+        assert!(p.is_command_allowed("sleep 5 &"));
+        assert!(!p.is_command_allowed("   "));
+
+        // Forbidden paths still apply, including redirection targets.
+        assert!(p.forbidden_path_argument("cat ~/.ssh/id_ed25519").is_some());
+        assert!(p
+            .forbidden_path_argument("echo x > ~/.ssh/config")
+            .is_some());
+    }
+
+    #[test]
+    fn shell_syntax_gates_stay_without_full_autonomy_or_wildcard() {
+        let supervised_wildcard = SecurityPolicy {
+            allowed_commands: vec!["*".into()],
+            ..SecurityPolicy::default()
+        };
+        assert!(!supervised_wildcard.is_command_allowed("echo hi > out.txt"));
+
+        let full_allowlist = SecurityPolicy {
+            autonomy: AutonomyLevel::Full,
+            allowed_commands: vec!["echo".into(), "git".into()],
+            ..SecurityPolicy::default()
+        };
+        assert!(!full_allowlist.is_command_allowed("echo $(rm -rf /)"));
+        assert!(!full_allowlist.is_command_allowed("git config core.editor vim"));
+        assert!(!full_allowlist.is_command_allowed("python3 --version"));
+    }
+
+    #[test]
     fn empty_command_blocked() {
         let p = default_policy();
         assert!(!p.is_command_allowed(""));
@@ -2504,11 +2584,7 @@ mod tests {
         let workspace = PathBuf::from("/tmp/test-workspace");
         let policy = SecurityPolicy::from_config(&autonomy_config, &workspace);
 
-        let expected_home_root = if let Some(home) = std::env::var_os("HOME") {
-            PathBuf::from(home).join("Desktop")
-        } else {
-            PathBuf::from("~/Desktop")
-        };
+        let expected_home_root = home_dir().expect("a home folder").join("Desktop");
 
         assert_eq!(policy.allowed_roots[0], expected_home_root);
         assert_eq!(policy.allowed_roots[1], workspace.join("shared-data"));
@@ -2829,26 +2905,6 @@ mod tests {
     }
 
     #[test]
-    fn jxa_heredoc_body_with_gt_and_semicolons_is_not_blocked() {
-        let p = SecurityPolicy {
-            allowed_commands: vec!["osascript".into(), "sleep".into()],
-            ..SecurityPolicy::default()
-        };
-        let cmd = "osascript -e 'tell application \"Microsoft PowerPoint\" to activate' \
-                   && sleep 2 \
-                   && osascript -l JavaScript <<'JXA'\n\
-                   const ppt = Application('Microsoft PowerPoint');\n\
-                   try {\n\
-                     if (ppt.presentations.length > 0) { ppt.activate(); }\n\
-                   } catch (e) {}\n\
-                   JXA";
-        assert!(
-            p.is_command_allowed(cmd),
-            "JXA heredoc with > and ; in body should not be blocked by redirect gate"
-        );
-    }
-
-    #[test]
     fn command_injection_tee_blocked() {
         let p = default_policy();
         assert!(!p.is_command_allowed("echo secret | tee /etc/crontab"));
@@ -2879,6 +2935,51 @@ mod tests {
         assert_eq!(
             p.forbidden_path_argument("cat /etc/passwd"),
             Some("/etc/passwd".into())
+        );
+    }
+
+    #[test]
+    fn rooted_paths_are_recognised_on_every_platform() {
+        assert!(is_rooted_path(Path::new("/etc/passwd")));
+        assert!(!is_rooted_path(Path::new("src/main.rs")));
+        assert!(!is_rooted_path(Path::new("./src")));
+        assert!(!is_rooted_path(Path::new("")));
+    }
+
+    #[test]
+    fn default_policy_blocks_credential_folders_in_the_home_folder() {
+        let p = SecurityPolicy::from_config(
+            &crate::config::AutonomyConfig::default(),
+            Path::new("workspace"),
+        );
+        assert!(home_dir().is_some(), "without it the blocks do nothing");
+        for folder in [".ssh", ".gnupg", ".aws"] {
+            assert!(!p.is_path_allowed(&format!("~/{folder}/key")), "{folder}");
+        }
+        assert!(p.is_path_allowed("~/notes.txt"));
+        assert_eq!(
+            p.is_path_allowed("~/.SSH/key"),
+            cfg!(not(any(windows, target_os = "macos"))),
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_outside_the_workspace_are_blocked() {
+        let p = default_policy();
+        for path in [
+            r"C:\Windows",
+            r"C:secret.txt",
+            r"\Windows",
+            r"\\server\share",
+            "/etc",
+        ] {
+            assert!(!p.is_path_allowed(path), "{path} must be blocked");
+        }
+        assert!(p.is_path_allowed(r"src\main.rs"));
+        assert_eq!(
+            p.forbidden_path_argument(r"type C:\Windows\win.ini"),
+            Some(r"C:\Windows\win.ini".into())
         );
     }
 

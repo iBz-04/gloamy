@@ -1,5 +1,5 @@
 use super::traits::{Tool, ToolResult};
-use crate::security::SecurityPolicy;
+use crate::security::{is_rooted_path, SecurityPolicy};
 use async_trait::async_trait;
 use serde_json::json;
 use std::sync::Arc;
@@ -58,7 +58,7 @@ impl Tool for GlobSearchTool {
         }
 
         // Security: reject absolute paths
-        if pattern.starts_with('/') || pattern.starts_with('\\') {
+        if pattern.starts_with('\\') || is_rooted_path(std::path::Path::new(pattern)) {
             return Ok(ToolResult {
                 success: false,
                 output: String::new(),

@@ -726,11 +726,7 @@ pub fn scrub_secret_patterns(input: &str) -> String {
 
     for prefix in PREFIXES {
         let mut search_from = 0;
-        loop {
-            let Some(rel) = scrubbed[search_from..].find(prefix) else {
-                break;
-            };
-
+        while let Some(rel) = scrubbed[search_from..].find(prefix) {
             let start = search_from + rel;
             let content_start = start + prefix.len();
             let end = token_end(&scrubbed, content_start);
@@ -844,11 +840,13 @@ fn resolve_provider_credential(name: &str, credential_override: Option<&str>) ->
         "cloudflare" | "cloudflare-ai" => vec!["CLOUDFLARE_API_KEY"],
         "ovhcloud" | "ovh" => vec!["OVH_AI_ENDPOINTS_ACCESS_TOKEN"],
         "astrai" => vec!["ASTRAI_API_KEY"],
+        "anet" => vec!["ANET_API_KEY"],
         "llamacpp" | "llama.cpp" => vec!["LLAMACPP_API_KEY"],
         "sglang" => vec!["SGLANG_API_KEY"],
         "vllm" => vec!["VLLM_API_KEY"],
         "osaurus" => vec!["OSAURUS_API_KEY"],
         "telnyx" => vec!["TELNYX_API_KEY"],
+        name if name.starts_with("custom:") => vec!["CUSTOM_API_KEY"],
         _ => vec![],
     };
 
@@ -1157,6 +1155,23 @@ fn create_provider_with_url_and_options(
                 AuthStyle::Bearer,
             )))
         }
+        "anet" => {
+            let base_url = api_url
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("http://127.0.0.1:11434/v1");
+            // A personal site knows the caller by its account and takes any key.
+            let anet_key = key
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("anet");
+            Ok(Box::new(OpenAiCompatibleProvider::new(
+                "anet",
+                base_url,
+                Some(anet_key),
+                AuthStyle::Bearer,
+            )))
+        }
         "llamacpp" | "llama.cpp" => {
             let base_url = api_url
                 .map(str::trim)
@@ -1364,7 +1379,8 @@ pub fn create_resilient_provider_with_options(
         reliability.provider_backoff_ms,
     )
     .with_api_keys(reliability.api_keys.clone())
-    .with_model_fallbacks(reliability.model_fallbacks.clone());
+    .with_model_fallbacks(reliability.model_fallbacks.clone())
+    .with_provider_models(reliability.provider_models.clone());
 
     Ok(Box::new(reliable))
 }
@@ -1698,6 +1714,12 @@ pub fn list_providers() -> Vec<ProviderInfo> {
             name: "lmstudio",
             display_name: "LM Studio",
             aliases: &["lm-studio"],
+            local: true,
+        },
+        ProviderInfo {
+            name: "anet",
+            display_name: "anet",
+            aliases: &[],
             local: true,
         },
         ProviderInfo {
@@ -2207,6 +2229,12 @@ mod tests {
     }
 
     #[test]
+    fn factory_anet() {
+        assert!(create_provider("anet", None).is_ok());
+        assert!(create_provider_with_url("anet", None, Some("http://10.0.0.5:11434/v1")).is_ok());
+    }
+
+    #[test]
     fn factory_llamacpp() {
         assert!(create_provider("llamacpp", Some("key")).is_ok());
         assert!(create_provider("llama.cpp", Some("key")).is_ok());
@@ -2481,6 +2509,7 @@ mod tests {
             ],
             api_keys: Vec::new(),
             model_fallbacks: std::collections::HashMap::new(),
+            provider_models: std::collections::HashMap::new(),
             channel_initial_backoff_secs: 2,
             channel_max_backoff_secs: 60,
             scheduler_poll_secs: 15,
@@ -2520,6 +2549,7 @@ mod tests {
             fallback_providers: vec!["lmstudio".into(), "ollama".into()],
             api_keys: Vec::new(),
             model_fallbacks: std::collections::HashMap::new(),
+            provider_models: std::collections::HashMap::new(),
             channel_initial_backoff_secs: 2,
             channel_max_backoff_secs: 60,
             scheduler_poll_secs: 15,
@@ -2542,6 +2572,7 @@ mod tests {
             fallback_providers: vec!["custom:http://host.docker.internal:1234/v1".into()],
             api_keys: Vec::new(),
             model_fallbacks: std::collections::HashMap::new(),
+            provider_models: std::collections::HashMap::new(),
             channel_initial_backoff_secs: 2,
             channel_max_backoff_secs: 60,
             scheduler_poll_secs: 15,
@@ -2568,6 +2599,7 @@ mod tests {
             ],
             api_keys: Vec::new(),
             model_fallbacks: std::collections::HashMap::new(),
+            provider_models: std::collections::HashMap::new(),
             channel_initial_backoff_secs: 2,
             channel_max_backoff_secs: 60,
             scheduler_poll_secs: 15,
@@ -2600,6 +2632,7 @@ mod tests {
             fallback_providers: vec!["osaurus".into(), "lmstudio".into()],
             api_keys: Vec::new(),
             model_fallbacks: std::collections::HashMap::new(),
+            provider_models: std::collections::HashMap::new(),
             channel_initial_backoff_secs: 2,
             channel_max_backoff_secs: 60,
             scheduler_poll_secs: 15,
@@ -2643,6 +2676,7 @@ mod tests {
             "qwen-us",
             "qwen-code",
             "lmstudio",
+            "anet",
             "llamacpp",
             "sglang",
             "vllm",
@@ -2893,6 +2927,7 @@ mod tests {
             fallback_providers: vec!["openai-codex:second".into()],
             api_keys: Vec::new(),
             model_fallbacks: std::collections::HashMap::new(),
+            provider_models: std::collections::HashMap::new(),
             channel_initial_backoff_secs: 2,
             channel_max_backoff_secs: 60,
             scheduler_poll_secs: 15,
@@ -2922,6 +2957,7 @@ mod tests {
             ],
             api_keys: Vec::new(),
             model_fallbacks: std::collections::HashMap::new(),
+            provider_models: std::collections::HashMap::new(),
             channel_initial_backoff_secs: 2,
             channel_max_backoff_secs: 60,
             scheduler_poll_secs: 15,

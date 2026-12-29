@@ -11,7 +11,6 @@ if [[ -f .env ]]; then
   set +a
 fi
 
-: "${GLOAMY_CONFIG_DIR:=/Users/ibz/.gloamy}"
-: "${GLOAMY_WORKSPACE:=/Users/ibz/Desktop/reademy}"
+: "${GLOAMY_CONFIG_DIR:=$HOME/.gloamy}"
 
 exec cargo run --features whatsapp-web -- daemon
