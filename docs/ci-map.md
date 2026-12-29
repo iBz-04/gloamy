@@ -9,7 +9,7 @@ For event-by-event delivery behavior across PR and merge paths, see [`.github/wo
 ### Merge-Blocking
 
 - `.github/workflows/ci.yml` (`CI`)
-  - Trigger: pull requests targeting `master`
+  - Trigger: pull requests targeting `main`
   - Purpose: run tests (`cargo nextest`) and release-mode builds for primary targets
   - Merge gate: this is the primary PR quality gate
 
@@ -34,7 +34,7 @@ For event-by-event delivery behavior across PR and merge paths, see [`.github/wo
 
 ## Trigger Map
 
-- `CI`: PRs to `master`
+- `CI`: PRs to `main`
 - `CI Full Matrix`: manual dispatch
 - `Beta Release`: pushes to `master`
 - `Promote Release`: manual dispatch with `version` input
