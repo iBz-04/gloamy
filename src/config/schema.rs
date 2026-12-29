@@ -840,6 +840,62 @@ fn get_default_pricing() -> std::collections::HashMap<String, ModelPricing> {
 
     // Anthropic models
     prices.insert(
+        "anthropic/claude-fable-5-2".into(),
+        ModelPricing {
+            input: 8.0,
+            output: 40.0,
+        },
+    );
+    prices.insert(
+        "anthropic/claude-opus-5-6".into(),
+        ModelPricing {
+            input: 4.0,
+            output: 20.0,
+        },
+    );
+    prices.insert(
+        "anthropic/claude-opus-5-5".into(),
+        ModelPricing {
+            input: 4.0,
+            output: 20.0,
+        },
+    );
+    prices.insert(
+        "anthropic/claude-opus-5".into(),
+        ModelPricing {
+            input: 5.0,
+            output: 25.0,
+        },
+    );
+    prices.insert(
+        "anthropic/claude-opus-4-8".into(),
+        ModelPricing {
+            input: 5.0,
+            output: 25.0,
+        },
+    );
+    prices.insert(
+        "anthropic/claude-sonnet-5-6".into(),
+        ModelPricing {
+            input: 2.0,
+            output: 10.0,
+        },
+    );
+    prices.insert(
+        "anthropic/claude-sonnet-5-5".into(),
+        ModelPricing {
+            input: 2.0,
+            output: 10.0,
+        },
+    );
+    prices.insert(
+        "anthropic/claude-haiku-5-5".into(),
+        ModelPricing {
+            input: 0.1,
+            output: 0.5,
+        },
+    );
+    prices.insert(
         "anthropic/claude-sonnet-4-20250514".into(),
         ModelPricing {
             input: 3.0,
@@ -2447,7 +2503,7 @@ pub struct AutonomyConfig {
     #[serde(default)]
     pub allowed_roots: Vec<String>,
 
-    /// Tools to exclude from non-CLI channels (e.g. Telegram, Discord).
+    /// Tools to exclude from non-CLI channels (e.g. Telegram, WhatsApp).
     ///
     /// When a tool is listed here, non-CLI channels will not expose it to the
     /// model in tool specs.
@@ -2617,7 +2673,7 @@ pub struct ReliabilityConfig {
     #[serde(default)]
     pub api_keys: Vec<String>,
     /// Per-model fallback chains. When a model fails, try these alternatives in order.
-    /// Example: `{ "claude-opus-4-20250514" = ["claude-sonnet-4-20250514", "gpt-4o"] }`
+    /// Example: `{ "claude-opus-5-6" = ["claude-sonnet-5-6", "gpt-4o"] }`
     #[serde(default)]
     pub model_fallbacks: std::collections::HashMap<String, Vec<String>>,
     /// Fallback providers pinned to one model, tried once each after the primary
@@ -2726,7 +2782,7 @@ impl Default for SchedulerConfig {
 /// [[model_routes]]
 /// hint = "reasoning"
 /// provider = "openai"
-/// model = "anthropic/claude-opus-4-20250514"
+/// model = "anthropic/claude-opus-5-6"
 ///
 /// [[model_routes]]
 /// hint = "fast"
@@ -2971,7 +3027,7 @@ impl<T: ChannelConfig> crate::config::traits::ConfigHandle for ConfigWrapper<T> 
 
 /// Top-level channel configurations (`[channels_config]` section).
 ///
-/// Each channel sub-section (e.g. `telegram`, `discord`) is optional;
+/// Each channel sub-section (e.g. `telegram`, `whatsapp`) is optional;
 /// setting it to `Some(...)` enables that channel.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ChannelsConfig {
@@ -3446,15 +3502,6 @@ impl Default for AuditConfig {
             sign_events: false,
         }
     }
-}
-
-pub fn default_nostr_relays() -> Vec<String> {
-    vec![
-        "wss://relay.damus.io".to_string(),
-        "wss://nos.lol".to_string(),
-        "wss://relay.primal.net".to_string(),
-        "wss://relay.snort.social".to_string(),
-    ]
 }
 
 // ── Config impl ──────────────────────────────────────────────────
@@ -5456,7 +5503,7 @@ tool_dispatcher = "xml"
         let _ = fs::remove_dir_all(&dir).await;
     }
 
-    // ── Telegram / Discord config ────────────────────────────
+    // ── Telegram config ────────────────────────────
 
     #[test]
     async fn telegram_config_serde() {
@@ -5485,8 +5532,6 @@ tool_dispatcher = "xml"
         assert_eq!(parsed.draft_update_interval_ms, 1000);
         assert!(!parsed.interrupt_on_new_message);
     }
-
-    // ── iMessage / Matrix config ────────────────────────────
 
     // ── Edge cases: serde(default) for allowed_users ─────────
 

@@ -190,7 +190,7 @@ max_iterations = 30
 
 [agents.writer]
 provider = "anthropic"
-model = "claude-sonnet-4-20250514"
+model = "claude-sonnet-5-6"
 system_prompt = "You are a skilled writer. Create clear, engaging content."
 temperature = 0.7
 max_depth = 2

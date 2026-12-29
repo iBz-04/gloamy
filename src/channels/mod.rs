@@ -665,7 +665,7 @@ fn normalize_cached_channel_turns(turns: Vec<ChatMessage>) -> Vec<ChatMessage> {
 }
 
 fn supports_runtime_model_switch(channel_name: &str) -> bool {
-    matches!(channel_name, "telegram" | "discord")
+    channel_name == "telegram"
 }
 
 fn parse_runtime_command(channel_name: &str, content: &str) -> Option<ChannelRuntimeCommand> {
@@ -3142,7 +3142,7 @@ pub(crate) async fn handle_command(command: crate::ChannelCommands, config: &Con
             config: _,
         } => {
             anyhow::bail!(
-                "Channel type '{channel_type}' — use `gloamy onboard` to configure channels"
+                "Channel type '{channel_type}' — use `gloamy onboard --channels-only` to configure channels"
             );
         }
         crate::ChannelCommands::Remove { name } => {

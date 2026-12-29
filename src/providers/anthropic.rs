@@ -22,8 +22,10 @@ const SERVER_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const SERVER_FALLBACK_MODELS: &[&str] = &[
     "claude-fable-5-2",
     "claude-fable-5-1",
+    "claude-opus-5-6",
     "claude-opus-5-5",
     "claude-opus-5",
+    "claude-sonnet-5-6",
     "claude-sonnet-5-5",
 ];
 /// `print-credentials` may refresh the token over the network.

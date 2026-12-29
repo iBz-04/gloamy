@@ -69,7 +69,7 @@ credential is not reused for fallback providers.
 
 - With no key set, Gloamy runs `ant auth print-credentials --access-token` before each request and sends the token as a bearer token. Sign in once with `ant auth login` (`--no-browser` on a machine without a browser). `ant` refreshes the token itself.
 - Requests send no `temperature`: current Claude models answer it with a 400.
-- `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-fable-5-1` and `claude-fable-5-2` send `fallbacks: "default"`, so the API answers a safety refusal with another model.
+- `claude-opus-5-6`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-6`, `claude-sonnet-5-5`, `claude-fable-5-1` and `claude-fable-5-2` send `fallbacks: "default"`, so the API answers a safety refusal with another model.
 - Replies are capped at 16,000 tokens, because current models think before they answer.
 
 ### Vercel AI Gateway Notes
@@ -277,7 +277,7 @@ You can route model calls by hint using `[[model_routes]]`:
 [[model_routes]]
 hint = "reasoning"
 provider = "openrouter"
-model = "anthropic/claude-opus-4-20250514"
+model = "anthropic/claude-opus-5-6"
 
 [[model_routes]]
 hint = "fast"
