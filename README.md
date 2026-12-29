@@ -1,622 +1,116 @@
 <div align="center">
-   <h1>Gloamy</h1>
+
+<img src="assets/gloamy-round.png" alt="Gloamy, a green owl" width="150">
+
+<h1>gloamy</h1>
+
+<b>A small, fast AI agent that does real work, on the model you choose.</b>
+
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1c6b3a" alt="MIT license"></a> <img src="https://img.shields.io/badge/built_with-Rust-1c6b3a" alt="Built with Rust"> <a href="https://github.com/antinet-ai/anet"><img src="https://img.shields.io/badge/local_models-anet-1c6b3a" alt="Local models with anet"></a> <img src="https://img.shields.io/badge/status-preview-8a9a90" alt="Status: preview">
+
+<a href="#quick-start">Quick start</a> · <a href="#what-it-does">What it does</a> · <a href="#models">Models</a> · <a href="#you-stay-in-control">Control</a> · <a href="#documentation">Docs</a>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.svg">
+  <img src="docs/images/overview-light.svg" alt="Telegram, WhatsApp, the terminal, webhooks and MQTT reach gloamy, one Rust binary, which uses tools and runs on hosted or local models" width="860">
+</picture>
+
 </div>
 
-> [!WARNING]
-> **Gloamy is currently in active development.**
-> This is an early preview. Expect breaking changes, frequent updates, and evolving core subsystem contracts as we move toward a stable 1.0 release.
+## Quick start
 
-<p align="center">
-  <img src="https://res.cloudinary.com/diekemzs9/image/upload/v1774631483/hairy_gloam-3_den5zj.png" alt="Gloamy Mascot" width="250"/>
-</p>
-
-
-# Intro
-When the claws 🦞 are asleep the gloamies 🦉 come out to play !
-
-Hi I'm Gloamy, I execute tasks on your behalf without deleting your stuff, leaking your private business, oh and I'm lightweight unlike that damn lobster  (openclaw).
-
-# Overview
-
-Gloamy is built around explicit subsystem contracts:
-
-- `Provider` for model backends
-- `Channel` for messaging platforms
-- `Tool` for execution surfaces
-- `Memory` for persistence and recall
-- `Observer` for observability
-- `RuntimeAdapter` for runtime isolation
-- `Peripheral` for boards and device integrations
-
-The project goal is simple: Local first agents for real-world tasks
-
-## What Gloamy Does
-
-Gloamy can:
-
-- chat with you in your terminal
-- stay running in the background to handle messages
-- control apps on your pc with permissions
-- let desktop and external API clients connect through the gateway
-- use different AI models to answer questions
-- run tools and scripts on your computer or online, safely
-- remember things between sessions
-- connect to devices and smart hardware
-
-Out of the box, the runtime supports:
-
-- local CLI usage
-- channel-based operation through Telegram, WhatsApp (Cloud API or WhatsApp Web) and a generic webhook
-- OpenAI-compatible and non-OpenAI model providers
-- SQLite, Markdown, Lucid, PostgreSQL, and no-op memory modes
-
-## Project Shape
-
-High-level repository map:
-
-- [`src/main.rs`](src/main.rs): CLI entrypoint and command routing
-- [`src/lib.rs`](src/lib.rs): shared exports and command enums
-- [`src/agent/`](src/agent): orchestration loop
-- [`src/config/`](src/config): config schema, loading, merging, env overrides
-- [`src/providers/`](src/providers): model provider implementations and factory wiring
-- [`src/channels/`](src/channels): channel integrations
-- [`src/tools/`](src/tools): tool execution surface
-- [`src/memory/`](src/memory): memory backends
-- [`src/security/`](src/security): policy, pairing, secret handling
-- [`src/gateway/`](src/gateway): HTTP and websocket gateway
-- [`src/runtime/`](src/runtime): runtime adapters
-- [`src/peripherals/`](src/peripherals): hardware integrations
-- [`docs/`](docs): operator, reference, and contribution docs
-
-## Key Properties
-
-- Trait-driven architecture
-- Secure-by-default runtime behavior
-- Small binary and low runtime overhead
-- Explicit config and CLI contracts
-- Swappable providers, channels, memory backends, and tools
-- Deterministic, Rust-first deployment model
-- Long runs stay inside small context windows: a tool result is capped at 6,000 characters (head and tail kept), older results are shortened in batches of ten, and compaction writes a handoff note with the goal, constraints, finished and open steps
-- A tool that fails the same way three times in one turn triggers a "change approach or report the blocker" note
-
-## Optional Robot
-
-The repository also includes [`crates/robot`](crates/robot), a standalone robot-control crate for motion, sensing, speech, vision, simple robot expression, and safety-gated drive control.
-
-Use it when you want to experiment with Raspberry Pi or robot hardware integrations without wiring those surfaces directly into the main runtime. It is a workspace member, but it is not auto-registered into `gloamy`'s core tool factory.
-
-Start here:
-
-- [`crates/robot/README.md`](crates/robot/README.md) for the crate surface and integration model
-- [`crates/robot/robot.toml`](crates/robot/robot.toml) for the sample configuration
-- [`crates/robot/PI5_SETUP.md`](crates/robot/PI5_SETUP.md) for Raspberry Pi 5 setup notes
-
-## Quick Start
-
-### Prerequisites
-
-You need:
-
-- a working Rust toolchain
-- standard platform build tools
-- an API key or local model endpoint, depending on your provider
-
-On macOS:
+Install it with a [Rust toolchain](https://rustup.rs):
 
 ```bash
-xcode-select --install
+cargo install --locked --git https://github.com/iBz-04/gloamy gloamy
 ```
 
-On Debian or Ubuntu:
-
-```bash
-sudo apt install build-essential pkg-config
-```
-
-Install Rust:
-
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-rustup default stable
-```
-
-Verify:
-
-```bash
-rustc --version
-cargo --version
-```
-
-### Install
-
-Install from [crates.io](https://crates.io/crates/gloamy):
-
-```bash
-cargo install gloamy --locked
-```
-
-Then run full onboarding:
+Pick a model and set it up:
 
 ```bash
 gloamy onboard --interactive
 ```
 
-If you prefer to run from source, clone the repository and start onboarding:
+Give it something to do:
 
 ```bash
-git clone https://github.com/iBz-04/gloamy.git
-cd gloamy
-cargo run -- onboard --interactive
+gloamy agent -m "Summarize the log files in this folder"
 ```
 
-The crates.io install is the recommended default for end users. The source path is better when you want to develop, patch, or test unreleased changes.
-
-The full onboarding flow lets you:
-
-- choose your provider and default model
-- configure channels
-- set memory behavior
-- create workspace identity files
-- avoid partial setup drift
-
-After onboarding, start a direct CLI session:
+Keep it running in the background, for Telegram, WhatsApp and scheduled jobs:
 
 ```bash
-cargo run -- agent
+gloamy service install && gloamy service start
 ```
 
-If you want persistent channel operation after setup:
+Docker, prebuilt binaries and a one-line bootstrap are in the [install guide](docs/one-click-bootstrap.md).
+
+## What it does
+
+| Gloamy | How |
+|---|---|
+| **Works for you** | Runs commands, edits files, searches and reads the web, uses git, writes documents |
+| **Stays reachable** | Answers on Telegram and WhatsApp, voice notes included, and in your terminal |
+| **Remembers** | Keeps facts and past conversations in a local SQLite database |
+| **Works on a schedule** | Runs cron jobs and a regular heartbeat, and messages you only when something matters |
+| **Finishes long jobs** | Shortens old results, hands over its notes when the context fills up, and stops repeating itself |
+| **Watches the bill** | Tracks what it spends and stops at the daily and monthly caps you set |
+| **Reaches hardware** | Talks to STM32, Arduino and Raspberry Pi boards |
+
+## Models
+
+Gloamy works the same on a hosted model and on one in your own room. Switch with one line, or name a fallback for when the first is down.
+
+| Where | Providers |
+|---|---|
+| **Hosted** | Claude, GPT, Gemini, Mistral, Groq, DeepSeek, xAI, Qwen, OpenRouter and any OpenAI-compatible API |
+| **Your hardware** | [anet](https://github.com/antinet-ai/anet), Ollama, llama.cpp, vLLM, SGLang, LM Studio |
+
+To run on your own machine with anet:
 
 ```bash
-cargo run -- daemon
+curl -fsSL https://antinet.co/install.sh | bash
+anet pull qwen3:4b
+gloamy onboard --provider anet --model qwen3-4b
 ```
 
-### Bootstrap Script
-
-If you prefer the bootstrap path:
-
-```bash
-./bootstrap.sh --interactive-onboard
-```
-
-Useful bootstrap variants:
-
-```bash
-./bootstrap.sh
-./bootstrap.sh --install-system-deps --install-rust
-./bootstrap.sh --prefer-prebuilt
-./bootstrap.sh --prebuilt-only
-./bootstrap.sh --docker
-```
-
-Reference: [`docs/one-click-bootstrap.md`](docs/one-click-bootstrap.md)
-
-### Docker
-
-To run the agent daemon as a container:
-
-```bash
-cp .env.example .env
-```
-
-Add a provider API key to `.env`, then:
-
-```bash
-docker compose up -d --build
-```
-
-The gateway API is served at <http://127.0.0.1:42617>, bound to loopback. On
-first start the gateway prints a one-time pairing code — read it with
-`docker compose logs gloamy`.
-
-Reference: [`docs/docker-deployment.md`](docs/docker-deployment.md)
-
-### Non-Interactive Setup
-
-If you already know exactly what you want, you can skip the full wizard:
-
-```bash
-cargo run -- onboard --api-key YOUR_OPENAI_KEY --provider openai --model gpt-5-mini
-```
-
-This path is faster, but the interactive onboarding flow is the better default for first setup.
-
-## Migrating from OpenClaw
-
-Gloamy can import memory from an existing OpenClaw workspace into your current Gloamy workspace.
-
-Preview the migration first:
-
-```bash
-cargo run -- migrate openclaw --dry-run
-```
-
-Run the import:
-
-```bash
-cargo run -- migrate openclaw
-```
-
-Use a custom OpenClaw workspace path if needed:
-
-```bash
-cargo run -- migrate openclaw --source /path/to/openclaw/workspace
-```
-
-What the migration does:
-
-- reads importable memory from `~/.openclaw/workspace` by default
-- imports entries from `memory/brain.db`, `MEMORY.md`, and `memory/*.md`
-- skips unchanged entries on re-run and renames conflicting keys deterministically
-- creates a backup of the target Gloamy memory before writing
-
-What it does not do:
-
-- it does not migrate arbitrary workspace files
-- it does not convert OpenClaw config into Gloamy `config.toml`
-
-If you want a safe preview of the candidate entries without writing data, use `--dry-run`.
-
-## Running Modes
-
-### Interactive CLI
-
-Start a direct chat session:
-
-```bash
-cargo run -- agent
-```
-
-Run a one-shot prompt:
-
-```bash
-cargo run -- agent -m "Summarize today's logs"
-```
-
-Override provider and model for one run:
-
-```bash
-cargo run -- agent --provider openai --model gpt-5-mini -m "hello"
-```
-
-### Daemon
-
-Run the long-lived runtime:
-
-```bash
-cargo run -- daemon
-```
-
-The daemon starts:
-
-- configured channels
-- gateway server
-- heartbeat
-- scheduler
-
-Use this mode when you want Telegram or other channels to stay online.
-
-### Service
-
-Use the service commands when you want Gloamy to run as an OS-managed background service:
-
-```bash
-gloamy service install
-gloamy service start
-gloamy service restart
-gloamy service status
-```
-
-This is the right choice for always-on use and boot persistence.
-
-- `gloamy service install` registers the service with your OS
-- `gloamy service start` starts the installed service
-- `gloamy service restart` reloads it after config changes
-- `gloamy daemon` runs the runtime directly in your terminal without OS service management
-
-### Gateway
-
-Run only the local gateway:
-
-```bash
-cargo run -- gateway
-```
-
-The gateway exposes HTTP, webhook, and websocket endpoints for external integrations. It no longer serves a browser dashboard.
-
-### Channels Only
-
-Run the configured channels without the full daemon stack:
-
-```bash
-cargo run -- channel start
-```
-
-## First-Time Configuration
-
-The primary setup command is:
-
-```bash
-gloamy onboard
-```
-
-Common variants:
-
-```bash
-gloamy onboard --interactive
-gloamy onboard --channels-only
-gloamy onboard --force
-gloamy onboard --api-key YOUR_KEY --provider openai --model gpt-5-mini
-```
-
-If you already have a config and only want to wire channels, use:
-
-```bash
-gloamy onboard --channels-only
-```
-
-## Channels
-
-Gloamy supports multiple inbound and outbound channels. Channel setup is stored in config, and the daemon uses that config at runtime.
-
-Typical flow:
-
-1. Run `gloamy onboard --channels-only`
-2. Configure Telegram, WhatsApp, or the webhook channel
-3. Start `gloamy daemon`
-4. Verify with `gloamy status` and `gloamy channel doctor`
-
-Important operational note:
-
-- `gloamy agent` is for direct CLI use
-- `gloamy daemon` is what you run for persistent channel operation in the foreground
-- `gloamy service` is what you run when you want the OS to manage the daemon and start it on boot
-
-Canonical reference: [`docs/channels-reference.md`](docs/channels-reference.md)
-
-## Configuration
-
-Default config location:
-
-```text
-~/.gloamy/config.toml
-```
-
-Default workspace:
-
-```text
-~/.gloamy/workspace
-```
-
-Minimal example:
-
-```toml
-api_key = "sk-..."
-default_provider = "openai"
-default_model = "gpt-5-mini"
-default_temperature = 0.7
-
-[memory]
-backend = "sqlite"
-auto_save = true
-embedding_provider = "none"
-vector_weight = 0.7
-keyword_weight = 0.3
-```
-
-Notes:
-
-- `default_provider` controls the main runtime provider
-- `default_model` controls the default model for CLI, channel, and daemon flows
-- `default_temperature` may be ignored by some providers or models
-- several settings can also be overridden by environment variables
-
-Canonical reference: [`docs/config-reference.md`](docs/config-reference.md)
-
-## Provider Model
-
-Gloamy supports:
-
-- direct providers such as OpenAI, Anthropic, Gemini, Groq, Mistral, DeepSeek, Venice, GLM, Qwen, and others
-- OpenAI-compatible custom endpoints
-- provider aliases and routed model configuration
-- subscription-native auth flows for supported providers
-
-Examples:
-
-```bash
-gloamy agent --provider openai --model gpt-5-mini -m "hello"
-gloamy agent --provider anthropic -m "hello"
-gloamy agent --provider openai-codex -m "hello"
-```
-
-References:
-
-- [`docs/providers-reference.md`](docs/providers-reference.md)
-- [`docs/custom-providers.md`](docs/custom-providers.md)
-
-## Authentication
-
-Gloamy stores auth per provider and per profile, so you can keep separate accounts for different workflows and switch between them explicitly.
-
-Supported login flows:
-
-- **OpenAI Codex**
-  - Login with `gloamy auth login --provider openai-codex --device-code`
-  - Use browser / callback flow if you prefer a normal OAuth redirect
-  - Refresh tokens with `gloamy auth refresh --provider openai-codex --profile default`
-- **Gemini**
-  - Login with `gloamy auth login --provider gemini --profile default`
-  - Device-code flow is available for headless setups
-  - Refresh tokens with `gloamy auth refresh --provider gemini --profile default`
-- **Anthropic**
-  - Paste a subscription or setup token with `gloamy auth paste-token --provider anthropic --profile default --auth-kind authorization`
-  - `--auth-kind` can be omitted when Gloamy can auto-detect the token style
-
-Useful auth management commands:
-
-```bash
-gloamy auth status
-gloamy auth list
-gloamy auth use --provider openai-codex --profile work
-gloamy auth logout --provider anthropic --profile default
-```
-
-Notes:
-
-- `auth use` changes the active profile for a provider.
-- `auth status` shows active profiles, token kind, and expiry information.
-- `auth refresh` only applies to OAuth-based profiles like OpenAI Codex and Gemini.
-- `auth list` is helpful when you want to see all stored profiles before switching.
-
-## Security Model
-
-Gloamy is designed to fail closed where practical.
-
-Important defaults:
-
-- localhost-first binding
-- explicit pairing for gateway auth flows
-- workspace-scoped file access
-- deny-by-default channel allowlists
-- encrypted secret support
-- explicit security policy for tool and command execution
-
-Operational guidance:
-
-- do not expose the gateway directly without understanding the bind and tunnel settings
-- use allowlists for channels instead of wide-open routing
-- keep secrets in config or environment variables, not in workspace files
-- review tool and command permissions before enabling broad autonomy
-- `allowed_commands` is runtime-updatable through config reload, so you can tighten or widen shell access without restarting the daemon
-
-References:
-
-- [`docs/security/README.md`](docs/security/README.md)
-- [`docs/operations-runbook.md`](docs/operations-runbook.md)
-- [`docs/troubleshooting.md`](docs/troubleshooting.md)
-
-## Memory
-
-Supported memory backends include:
-
-- SQLite
-- Markdown
-- Lucid
-- PostgreSQL
-- `none`
-
-SQLite is the usual default because it gives:
-
-- local persistence
-- keyword and vector search support
-- practical low-friction setup
-
-Reference: [`docs/config-reference.md`](docs/config-reference.md)
-
-## Commands You Will Actually Use
-
-```bash
-gloamy status
-gloamy doctor
-gloamy channel doctor
-gloamy agent
-gloamy daemon
-gloamy gateway
-gloamy onboard --interactive
-gloamy onboard --channels-only
-gloamy auth status
-gloamy service install
-gloamy service status
-gloamy service restart
-```
-
-Canonical command reference: [`docs/commands-reference.md`](docs/commands-reference.md)
-
-## Development
-
-Recommended local validation:
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
-
-Preferred full local validation path when available:
-
-```bash
-./dev/ci.sh all
-```
-
-Useful development commands:
-
-```bash
-cargo run -- status
-cargo run -- doctor
-cargo run -- agent -m "hello"
-cargo run -- daemon
-```
-
-If you are working on docs, start here:
-
-- [`docs/README.md`](docs/README.md)
-- [`docs/SUMMARY.md`](docs/SUMMARY.md)
-
-If you want Gloamy to stay running after reboot, use `gloamy service install` and `gloamy service start` instead of running `cargo run -- daemon` manually.
-
-## Documentation Map
-
-Start from the docs hub:
-
-- Docs hub: [`docs/README.md`](docs/README.md)
-- Unified TOC: [`docs/SUMMARY.md`](docs/SUMMARY.md)
-- Feature overview: [`docs/feature-overview.md`](docs/feature-overview.md)
-- Getting started: [`docs/getting-started/README.md`](docs/getting-started/README.md)
-- Reference: [`docs/reference/README.md`](docs/reference/README.md)
-- Operations: [`docs/operations/README.md`](docs/operations/README.md)
-- Security: [`docs/security/README.md`](docs/security/README.md)
-- Hardware: [`docs/hardware/README.md`](docs/hardware/README.md)
-- Contributing workflow: [`docs/pr-workflow.md`](docs/pr-workflow.md)
-
-High-signal runtime references:
-
-- [`docs/commands-reference.md`](docs/commands-reference.md)
-- [`docs/providers-reference.md`](docs/providers-reference.md)
-- [`docs/channels-reference.md`](docs/channels-reference.md)
-- [`docs/config-reference.md`](docs/config-reference.md)
-- [`docs/operations-runbook.md`](docs/operations-runbook.md)
-- [`docs/troubleshooting.md`](docs/troubleshooting.md)
-
-## Official Repository
-
-Official source of truth:
-
-- [https://github.com/iBz-04/gloamy](https://github.com/iBz-04/gloamy)
-
-If you encounter impersonation or a misleading fork, open an issue in the official repository.
+Local models get shorter prompts, trimmed tool results and the time a CPU needs to answer. The [provider guide](docs/providers-reference.md) has the settings for each one.
+
+## You stay in control
+
+- **You set the leash.** Gloamy starts with full autonomy in your home folder. Set `level` to `supervised` to be asked first, or to `read_only` to let it only look.
+- **Some things are off limits.** `~/.ssh`, `~/.gnupg` and `~/.aws` are blocked, and so are high-risk commands.
+- **Only your people get in.** Channels ignore everyone who is not on your allowlist.
+- **Local by default.** The gateway listens on localhost and asks for a pairing code.
+- **Keys stay private.** API keys and tokens are encrypted in the config file.
+
+The [security guide](docs/security/README.md) covers the rest.
+
+## Repository
+
+| Path | What it is |
+|---|---|
+| [`src/agent/`](src/agent) | The loop that plans, calls tools and checks results |
+| [`src/providers/`](src/providers) | Model providers |
+| [`src/channels/`](src/channels) | Telegram, WhatsApp, MQTT and the terminal |
+| [`src/tools/`](src/tools) | What the agent can do |
+| [`src/memory/`](src/memory) | Memory backends |
+| [`src/security/`](src/security) | Command policy, pairing and secrets |
+| [`src/gateway/`](src/gateway) | HTTP and WebSocket API |
+| [`crates/robot/`](crates/robot) | Optional robot control for a Raspberry Pi |
+
+Each part sits behind a trait, so you can add a provider, channel or tool without touching the rest.
+
+## Documentation
+
+| Start | Look up | Run |
+|---|---|---|
+| [Install](docs/one-click-bootstrap.md) | [Commands](docs/commands-reference.md) | [Operations](docs/operations-runbook.md) |
+| [Features](docs/feature-overview.md) | [Configuration](docs/config-reference.md) | [Docker](docs/docker-deployment.md) |
+| [All docs](docs/README.md) | [Channels](docs/channels-reference.md) | [Troubleshooting](docs/troubleshooting.md) |
 
 ## Contributing
 
-If you want to contribute:
+Read [`AGENTS.md`](AGENTS.md) for the rules and [`docs/pr-workflow.md`](docs/pr-workflow.md) for the steps. Ask questions in [Discussions](https://github.com/iBz-04/gloamy/discussions).
 
-- review [`AGENTS.md`](AGENTS.md) for repository engineering expectations
-- read [`docs/pr-workflow.md`](docs/pr-workflow.md)
-- use [`docs/reviewer-playbook.md`](docs/reviewer-playbook.md) for review standards
-
-Good entry points:
-
-- new provider in `src/providers/`
-- new channel in `src/channels/`
-- new tool in `src/tools/`
-- new memory backend in `src/memory/`
-- new observer in `src/observability/`
-
-## License
-
-Gloamy is licensed under [MIT](LICENSE).
-
-# Contact
-reach me @  `issakaibrahimrayamah@gmail.com`
-
-Ask questions in [GitHub Discussions](https://github.com/iBz-04/gloamy/discussions)
+[MIT](LICENSE)
