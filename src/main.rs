@@ -251,7 +251,7 @@ Examples:
 Start the long-running autonomous daemon.
 
 Launches the full Gloamy runtime: gateway server, all configured \
-channels (Telegram, Discord, Slack, etc.), heartbeat monitor, and \
+channels (Telegram, WhatsApp, webhook), heartbeat monitor, and \
 the cron scheduler. This is the recommended way to run Gloamy in \
 production or as an always-on assistant.
 

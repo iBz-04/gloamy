@@ -558,7 +558,7 @@ Notes:
 | `to` | unset | Recipient on `target` (required when `target` is set) |
 | `model` | unset | Model for heartbeat runs; unset uses `default_model`. Set a cheaper model for routine checks |
 
-A heartbeat run that finds nothing for the user replies `HEARTBEAT_OK`, and nothing is delivered.
+A heartbeat run that finds nothing for the user replies `NOTHING_TO_REPORT`, and nothing is delivered.
 
 ## `[transcription]`
 

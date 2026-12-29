@@ -20,6 +20,7 @@ Typical entry points:
 Gloamy supports multiple model providers and provider styles:
 
 - direct providers such as OpenAI, Anthropic, Gemini, Groq, Mistral, DeepSeek, Venice, GLM, and Qwen
+- local engines: anet, Ollama, llama.cpp, vLLM, SGLang, LM Studio and Osaurus
 - OpenAI-compatible custom endpoints
 - subscription-style auth flows for supported providers
 - profile-based switching when you want separate credentials for different tasks
@@ -40,7 +41,6 @@ Common capability groups include:
 - browser automation
 - file and workspace access
 - memory and retrieval tooling
-- desktop/runtime perception for host interactions
 
 ### Memory
 
