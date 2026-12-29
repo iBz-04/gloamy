@@ -3,8 +3,19 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    paths-ignore:
+      # Text only. Not every .md file: the ones under src are built into gloamy.
+      - "*.md"
+      - "docs/**"
+      - LICENSE
+      - citation.cff
   push:
     branches: [main]
+    paths-ignore:
+      - "*.md"
+      - "docs/**"
+      - LICENSE
+      - citation.cff
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}

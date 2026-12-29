@@ -10,6 +10,7 @@ This document explains what each current GitHub workflow does, when it runs, and
 - `.github/workflows/ci.yml` (`CI`)
   - Trigger: pull requests targeting `main`, and pushes to `main`
   - Purpose: run tests on Linux and Windows and build the Linux release, and check that gloamy compiles on the oldest Rust version it promises. Mac tests run after merge, because Mac machines can queue for a long time
+  - Skipped when a change only touches the docs, the top-level `.md` files, the licence or the citation
   - Merge gate: this is the primary PR quality gate
 
 ### Non-Blocking but Important
