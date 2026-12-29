@@ -97,10 +97,10 @@ Depending on which surfaces you enable, a deployment may need:
 
 ## Files To Start With
 
-- [`robot.toml`](./robot.toml): sample robot configuration
-- [`PI5_SETUP.md`](./PI5_SETUP.md): Raspberry Pi 5 setup path
-- [`SOUL.md`](./SOUL.md): example robot persona prompt
-- [`src/lib.rs`](./src/lib.rs): crate entry point and exported surface
+- [`robot.toml`](robot.toml): sample robot configuration
+- [`PI5_SETUP.md`](PI5_SETUP.md): Raspberry Pi 5 setup path
+- [`SOUL.md`](SOUL.md): example robot persona prompt
+- [`src/lib.rs`](src/lib.rs): crate entry point and exported surface
 
 ## Safety Rules
 
