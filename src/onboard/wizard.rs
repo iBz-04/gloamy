@@ -76,7 +76,7 @@ fn default_sub_agents() -> std::collections::HashMap<String, DelegateAgentConfig
         "writer".into(),
         DelegateAgentConfig {
             provider: "anthropic".into(),
-            model: "claude-sonnet-4-20250514".into(),
+            model: "claude-sonnet-5-6".into(),
             system_prompt: Some("You are a skilled writer. Create clear, engaging content. Adapt your tone to the context. Be concise but thorough.".into()),
             api_key: None,
             temperature: Some(0.7),
@@ -745,7 +745,7 @@ const MINIMAX_ONBOARD_MODELS: [(&str, &str); 5] = [
 
 fn default_model_for_provider(provider: &str) -> String {
     match canonical_provider_name(provider) {
-        "anthropic" => "claude-sonnet-4-5-20250929".into(),
+        "anthropic" => "claude-sonnet-5-6".into(),
         "openai" => "gpt-5-mini".into(),
         "openai-codex" => "gpt-5-codex".into(),
         "codex-app-server" => "default".into(),
@@ -810,16 +810,16 @@ fn curated_models_for_provider(provider_name: &str) -> Vec<(String, String)> {
         ],
         "anthropic" => vec![
             (
-                "claude-sonnet-4-5-20250929".to_string(),
-                "Claude Sonnet 4.5 (balanced, recommended)".to_string(),
+                "claude-sonnet-5-6".to_string(),
+                "Claude Sonnet 5.6 (balanced, recommended)".to_string(),
             ),
             (
-                "claude-opus-4-6".to_string(),
-                "Claude Opus 4.6 (best quality)".to_string(),
+                "claude-opus-5-6".to_string(),
+                "Claude Opus 5.6 (best quality)".to_string(),
             ),
             (
-                "claude-haiku-4-5-20251001".to_string(),
-                "Claude Haiku 4.5 (fastest, cheapest)".to_string(),
+                "claude-haiku-5-5".to_string(),
+                "Claude Haiku 5.5 (fastest, cheapest)".to_string(),
             ),
         ],
         "openai" => vec![
@@ -4772,15 +4772,12 @@ mod tests {
             &mut config,
             "anthropic".to_string(),
             "".to_string(),
-            "claude-sonnet-4-5-20250929".to_string(),
+            "claude-sonnet-5-6".to_string(),
             None,
         );
 
         assert_eq!(config.default_provider.as_deref(), Some("anthropic"));
-        assert_eq!(
-            config.default_model.as_deref(),
-            Some("claude-sonnet-4-5-20250929")
-        );
+        assert_eq!(config.default_model.as_deref(), Some("claude-sonnet-5-6"));
         assert!(config.api_key.is_none());
         assert!(config.api_url.is_none());
     }
@@ -5422,6 +5419,22 @@ mod tests {
     // ── model helper coverage ───────────────────────────────────
 
     #[test]
+    fn offered_claude_models_have_prices() {
+        // Without a price a model counts as free, so spending limits never trigger.
+        let prices = crate::config::CostConfig::default().prices;
+        let offered = curated_models_for_provider("anthropic");
+        assert!(offered
+            .iter()
+            .any(|(id, _)| *id == default_model_for_provider("anthropic")));
+        for (id, _) in offered {
+            assert!(
+                prices.contains_key(&format!("anthropic/{id}")),
+                "{id} has no price"
+            );
+        }
+    }
+
+    #[test]
     fn default_model_for_provider_uses_latest_defaults() {
         assert_eq!(
             default_model_for_provider("openrouter"),
@@ -5429,10 +5442,7 @@ mod tests {
         );
         assert_eq!(default_model_for_provider("openai"), "gpt-5-mini");
         assert_eq!(default_model_for_provider("openai-codex"), "gpt-5-codex");
-        assert_eq!(
-            default_model_for_provider("anthropic"),
-            "claude-sonnet-4-5-20250929"
-        );
+        assert_eq!(default_model_for_provider("anthropic"), "claude-sonnet-5-6");
         assert_eq!(default_model_for_provider("qwen"), "qwen-plus");
         assert_eq!(default_model_for_provider("qwen-intl"), "qwen-plus");
         assert_eq!(default_model_for_provider("qwen-code"), "qwen3-coder-plus");
