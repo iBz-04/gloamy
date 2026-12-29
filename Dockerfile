@@ -123,4 +123,4 @@ LABEL org.opencontainers.image.title="gloamy" \
       org.opencontainers.image.description="Rust-first autonomous agent runtime for CLI, channels, gateway, and hardware workflows." \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.source="https://github.com/antinet-ai/gloamy" \
-      org.opencontainers.image.licenses="MIT OR Apache-2.0"
+      org.opencontainers.image.licenses="MIT"
