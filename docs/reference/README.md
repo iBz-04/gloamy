@@ -16,7 +16,6 @@ Structured reference index for commands, providers, channels, config, and integr
 
 - Custom provider endpoints: [custom-providers.md](custom-providers.md)
 - Z.AI / GLM provider onboarding: [zai-glm.md](zai-glm.md)
-- LangGraph-based integration patterns: [langgraph.md](langgraph.md)
 
 ## Usage
 
