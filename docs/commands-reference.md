@@ -117,7 +117,7 @@ Notes:
 
 Notes:
 
-- `gateway` exposes webhook, API, and WebSocket endpoints for integrations and the web app.
+- `gateway` exposes webhook, API, and WebSocket endpoints for integrations.
 - The legacy browser dashboard has been removed; `gateway` no longer serves a browser UI.
 
 ### `estop`
@@ -188,7 +188,7 @@ Notes:
 - `gloamy models refresh --force`
 - `gloamy models set <model_id>`
 
-`models refresh` currently supports live catalog refresh for provider IDs: `openrouter`, `openai`, `codex-app-server`, `anthropic`, `groq`, `mistral`, `deepseek`, `xai`, `together-ai`, `gemini`, `ollama`, `llamacpp`, `sglang`, `vllm`, `astrai`, `venice`, `fireworks`, `cohere`, `moonshot`, `glm`, `zai`, `qwen`, and `nvidia`.
+`models refresh` currently supports live catalog refresh for provider IDs: `openrouter`, `openai`, `codex-app-server`, `anthropic`, `groq`, `mistral`, `deepseek`, `xai`, `together-ai`, `gemini`, `ollama`, `anet`, `llamacpp`, `sglang`, `vllm`, `astrai`, `venice`, `fireworks`, `cohere`, `moonshot`, `glm`, `zai`, `qwen`, and `nvidia`.
 
 For `codex-app-server`, refresh the locally installed Codex model catalog with `gloamy models refresh --force --provider codex-app-server`. The catalog contains the model IDs exposed by that Codex installation and account. Use `gloamy models list --provider codex-app-server` to inspect the cached IDs, then `gloamy models set <MODEL_ID>` to select one. `default` delegates model selection to Codex.
 

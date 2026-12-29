@@ -844,6 +844,7 @@ fn resolve_provider_credential(name: &str, credential_override: Option<&str>) ->
         "cloudflare" | "cloudflare-ai" => vec!["CLOUDFLARE_API_KEY"],
         "ovhcloud" | "ovh" => vec!["OVH_AI_ENDPOINTS_ACCESS_TOKEN"],
         "astrai" => vec!["ASTRAI_API_KEY"],
+        "anet" => vec!["ANET_API_KEY"],
         "llamacpp" | "llama.cpp" => vec!["LLAMACPP_API_KEY"],
         "sglang" => vec!["SGLANG_API_KEY"],
         "vllm" => vec!["VLLM_API_KEY"],
@@ -1155,6 +1156,23 @@ fn create_provider_with_url_and_options(
                 "LM Studio",
                 "http://localhost:1234/v1",
                 Some(lm_studio_key),
+                AuthStyle::Bearer,
+            )))
+        }
+        "anet" => {
+            let base_url = api_url
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("http://127.0.0.1:11434/v1");
+            // A personal site knows the caller by its account and takes any key.
+            let anet_key = key
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("anet");
+            Ok(Box::new(OpenAiCompatibleProvider::new(
+                "anet",
+                base_url,
+                Some(anet_key),
                 AuthStyle::Bearer,
             )))
         }
@@ -1703,6 +1721,12 @@ pub fn list_providers() -> Vec<ProviderInfo> {
             local: true,
         },
         ProviderInfo {
+            name: "anet",
+            display_name: "anet",
+            aliases: &[],
+            local: true,
+        },
+        ProviderInfo {
             name: "llamacpp",
             display_name: "llama.cpp server",
             aliases: &["llama.cpp"],
@@ -2209,6 +2233,12 @@ mod tests {
     }
 
     #[test]
+    fn factory_anet() {
+        assert!(create_provider("anet", None).is_ok());
+        assert!(create_provider_with_url("anet", None, Some("http://10.0.0.5:11434/v1")).is_ok());
+    }
+
+    #[test]
     fn factory_llamacpp() {
         assert!(create_provider("llamacpp", Some("key")).is_ok());
         assert!(create_provider("llama.cpp", Some("key")).is_ok());
@@ -2650,6 +2680,7 @@ mod tests {
             "qwen-us",
             "qwen-code",
             "lmstudio",
+            "anet",
             "llamacpp",
             "sglang",
             "vllm",

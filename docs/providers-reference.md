@@ -58,6 +58,7 @@ credential is not reused for fallback providers.
 | `cohere` | — | No | `COHERE_API_KEY` |
 | `copilot` | `github-copilot` | No | (use config/`API_KEY` fallback with GitHub token) |
 | `lmstudio` | `lm-studio` | Yes | (optional; local by default) |
+| `anet` | — | Yes | `ANET_API_KEY` (optional; a personal site takes any key) |
 | `llamacpp` | `llama.cpp` | Yes | `LLAMACPP_API_KEY` (optional; only if server auth is enabled) |
 | `sglang` | — | Yes | `SGLANG_API_KEY` (optional) |
 | `vllm` | — | Yes | `VLLM_API_KEY` (optional) |
@@ -113,6 +114,16 @@ credential is not reused for fallback providers.
 - Gloamy normalizes a trailing `/api` in `api_url` automatically.
 - If `default_model` ends with `:cloud` while `api_url` is local or unset, config validation fails early with an actionable error.
 - Local Ollama model discovery intentionally excludes `:cloud` entries to avoid selecting cloud-only models in local mode.
+
+### anet Notes
+
+- Provider ID: `anet`
+- Default endpoint: `http://127.0.0.1:11434/v1`, which a personal [anet](https://github.com/antinet-ai/anet) site answers on Linux and Windows. Set `api_url` for another address.
+- Ollama uses the same port, so run one of the two, or set `api_url`.
+- No key is needed on a personal site: anet recognises the account that opened the connection.
+- Model names are the ones `anet` lists, for example `qwen3-4b` after `anet pull qwen3:4b`.
+- Pick a model that calls tools: `anet show <model>` says so on the line `tool calls`, along with the context it is served with. Use 16,384 tokens or more, and `[agent] compact_context = true` for small models.
+- Model discovery: `gloamy models refresh --provider anet`
 
 ### llama.cpp Server Notes
 

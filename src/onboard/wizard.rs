@@ -719,6 +719,7 @@ fn allows_unauthenticated_model_fetch(provider_name: &str) -> bool {
         canonical_provider_name(provider_name),
         "openrouter"
             | "ollama"
+            | "anet"
             | "llamacpp"
             | "sglang"
             | "vllm"
@@ -760,6 +761,7 @@ fn default_model_for_provider(provider: &str) -> String {
         "qwen" => "qwen-plus".into(),
         "qwen-code" => "qwen3-coder-plus".into(),
         "ollama" => "llama3.2".into(),
+        "anet" => "qwen3-4b".into(),
         "llamacpp" => "ggml-org/gpt-oss-20b-GGUF".into(),
         "sglang" | "vllm" | "osaurus" => "default".into(),
         "gemini" => "gemini-2.5-pro".into(),
@@ -1103,6 +1105,10 @@ fn curated_models_for_provider(provider_name: &str) -> Vec<(String, String)> {
             ("codellama".to_string(), "Code Llama".to_string()),
             ("phi3".to_string(), "Phi-3 (small, fast)".to_string()),
         ],
+        "anet" => vec![(
+            "qwen3-4b".to_string(),
+            "Qwen3 4B (anet pull qwen3:4b)".to_string(),
+        )],
         "llamacpp" => vec![
             (
                 "ggml-org/gpt-oss-20b-GGUF".to_string(),
@@ -1204,6 +1210,7 @@ fn supports_live_model_fetch(provider_name: &str) -> bool {
             | "together-ai"
             | "gemini"
             | "ollama"
+            | "anet"
             | "llamacpp"
             | "sglang"
             | "vllm"
@@ -1245,6 +1252,7 @@ fn models_endpoint_for_provider(provider_name: &str) -> Option<&'static str> {
             "qwen" => Some("https://dashscope.aliyuncs.com/compatible-mode/v1/models"),
             "nvidia" => Some("https://integrate.api.nvidia.com/v1/models"),
             "astrai" => Some("https://as-trai.com/v1/models"),
+            "anet" => Some("http://127.0.0.1:11434/v1/models"),
             "llamacpp" => Some("http://localhost:8080/v1/models"),
             "sglang" => Some("http://localhost:30000/v1/models"),
             "vllm" => Some("http://localhost:8000/v1/models"),
@@ -1494,7 +1502,7 @@ fn resolve_live_models_endpoint(
 
     if matches!(
         canonical_provider_name(provider_name),
-        "llamacpp" | "sglang" | "vllm" | "osaurus"
+        "anet" | "llamacpp" | "sglang" | "vllm" | "osaurus"
     ) {
         if let Some(url) = provider_api_url
             .map(str::trim)
@@ -2403,6 +2411,22 @@ async fn setup_provider(workspace_dir: &Path) -> Result<(String, String, String,
             print_bullet("Using local Ollama at http://localhost:11434 (no API key needed).");
             String::new()
         }
+    } else if provider_name == "anet" {
+        let raw_url: String = Input::new()
+            .with_prompt("  anet endpoint URL")
+            .default("http://127.0.0.1:11434/v1".into())
+            .interact_text()?;
+
+        let normalized_url = raw_url.trim().trim_end_matches('/').to_string();
+        if normalized_url.is_empty() {
+            anyhow::bail!("anet endpoint URL cannot be empty.");
+        }
+        print_bullet(&format!(
+            "Using anet at {} (a personal site needs no API key).",
+            style(&normalized_url).cyan()
+        ));
+        provider_api_url = Some(normalized_url);
+        String::new()
     } else if matches!(provider_name, "llamacpp" | "llama.cpp") {
         let raw_url: String = Input::new()
             .with_prompt("  llama.cpp server endpoint URL")
@@ -2925,6 +2949,7 @@ async fn setup_provider(workspace_dir: &Path) -> Result<(String, String, String,
 
 fn local_provider_choices() -> Vec<(&'static str, &'static str)> {
     vec![
+        ("anet", "anet — local inference engine for agents"),
         ("ollama", "Ollama — local models (Llama, Mistral, Phi)"),
         (
             "llamacpp",
@@ -2953,6 +2978,7 @@ fn provider_env_var(name: &str) -> &'static str {
         "anthropic" => "ANTHROPIC_API_KEY",
         "openai-codex" | "openai" => "OPENAI_API_KEY",
         "ollama" => "OLLAMA_API_KEY",
+        "anet" => "ANET_API_KEY",
         "llamacpp" => "LLAMACPP_API_KEY",
         "sglang" => "SGLANG_API_KEY",
         "vllm" => "VLLM_API_KEY",
@@ -2989,7 +3015,7 @@ fn provider_env_var(name: &str) -> &'static str {
 fn provider_supports_keyless_local_usage(provider_name: &str) -> bool {
     matches!(
         canonical_provider_name(provider_name),
-        "ollama" | "llamacpp" | "sglang" | "vllm" | "osaurus"
+        "ollama" | "anet" | "llamacpp" | "sglang" | "vllm" | "osaurus"
     )
 }
 
@@ -5702,6 +5728,10 @@ mod tests {
             Some("https://api.moonshot.ai/v1/models")
         );
         assert_eq!(
+            models_endpoint_for_provider("anet"),
+            Some("http://127.0.0.1:11434/v1/models")
+        );
+        assert_eq!(
             models_endpoint_for_provider("llamacpp"),
             Some("http://localhost:8080/v1/models")
         );
@@ -6007,6 +6037,7 @@ mod tests {
     #[test]
     fn provider_supports_keyless_local_usage_for_local_providers() {
         assert!(provider_supports_keyless_local_usage("ollama"));
+        assert!(provider_supports_keyless_local_usage("anet"));
         assert!(provider_supports_keyless_local_usage("llamacpp"));
         assert!(provider_supports_keyless_local_usage("llama.cpp"));
         assert!(provider_supports_keyless_local_usage("sglang"));
