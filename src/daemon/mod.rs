@@ -361,12 +361,13 @@ mod tests {
             anyhow::bail!("boom")
         });
 
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        let component = crate::health::wait_for("daemon-test-fail", |c| {
+            c["restart_count"].as_u64().unwrap_or(0) >= 1 && c["status"] == "error"
+        })
+        .await;
         handle.abort();
         let _ = handle.await;
 
-        let snapshot = crate::health::snapshot_json();
-        let component = &snapshot["components"]["daemon-test-fail"];
         assert_eq!(component["status"], "error");
         assert!(component["restart_count"].as_u64().unwrap_or(0) >= 1);
         assert!(component["last_error"]
@@ -379,12 +380,13 @@ mod tests {
     async fn supervisor_marks_unexpected_exit_as_error() {
         let handle = spawn_component_supervisor("daemon-test-exit", 1, 1, || async { Ok(()) });
 
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        let component = crate::health::wait_for("daemon-test-exit", |c| {
+            c["restart_count"].as_u64().unwrap_or(0) >= 1 && c["status"] == "error"
+        })
+        .await;
         handle.abort();
         let _ = handle.await;
 
-        let snapshot = crate::health::snapshot_json();
-        let component = &snapshot["components"]["daemon-test-exit"];
         assert_eq!(component["status"], "error");
         assert!(component["restart_count"].as_u64().unwrap_or(0) >= 1);
         assert!(component["last_error"]

@@ -2548,16 +2548,22 @@ mod tests {
         assert!(keys.contains_key("new-key"));
     }
 
+    /// Makes a key's requests older than the 60 second window, without waiting.
+    fn age_requests(limiter: &SlidingWindowRateLimiter, key: &str) {
+        let mut guard = limiter.requests.lock();
+        for at in guard.0.get_mut(key).unwrap() {
+            *at = at.checked_sub(Duration::from_secs(61)).unwrap();
+        }
+    }
+
     #[test]
     fn rate_limiter_allows_after_window_expires() {
-        let window = Duration::from_millis(50);
-        let limiter = SlidingWindowRateLimiter::new(2, window, 100);
+        let limiter = SlidingWindowRateLimiter::new(2, Duration::from_secs(60), 100);
         assert!(limiter.allow("ip-1"));
         assert!(limiter.allow("ip-1"));
         assert!(!limiter.allow("ip-1")); // blocked
 
-        // Wait for window to expire
-        std::thread::sleep(Duration::from_millis(60));
+        age_requests(&limiter, "ip-1");
 
         // Should be allowed again
         assert!(limiter.allow("ip-1"));
@@ -2679,7 +2685,7 @@ mod tests {
 
     #[test]
     fn rate_limiter_rapid_burst_then_cooldown() {
-        let limiter = SlidingWindowRateLimiter::new(5, Duration::from_millis(50), 100);
+        let limiter = SlidingWindowRateLimiter::new(5, Duration::from_secs(60), 100);
 
         // Burst: use all 5 requests
         for _ in 0..5 {
@@ -2687,8 +2693,7 @@ mod tests {
         }
         assert!(!limiter.allow("burst-ip")); // 6th should fail
 
-        // Cooldown
-        std::thread::sleep(Duration::from_millis(60));
+        age_requests(&limiter, "burst-ip");
 
         // Should be allowed again
         assert!(limiter.allow("burst-ip"));
