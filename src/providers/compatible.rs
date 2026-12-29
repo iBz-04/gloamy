@@ -30,6 +30,8 @@ pub struct OpenAiCompatibleProvider {
     /// GLM/Zhipu does not support the responses API.
     supports_responses_fallback: bool,
     user_agent: Option<String>,
+    /// Application name sent as `X-Title`. Only set for providers that read it.
+    app_title: Option<String>,
     /// When true, collect all `system` messages and prepend their content
     /// to the first `user` message, then drop the system messages.
     /// Required for providers that reject `role: system` (e.g. MiniMax).
@@ -168,9 +170,17 @@ impl OpenAiCompatibleProvider {
             supports_vision,
             supports_responses_fallback,
             user_agent: user_agent.map(ToString::to_string),
+            app_title: None,
             merge_system_into_user,
             native_tool_calling: !merge_system_into_user,
         }
+    }
+
+    /// Send `title` as the `X-Title` header with every request of this provider.
+    #[must_use]
+    pub fn with_app_title(mut self, title: &str) -> Self {
+        self.app_title = Some(title.to_string());
+        self
     }
 
     /// Collect all `system` role messages, concatenate their content,
@@ -817,10 +827,14 @@ impl OpenAiCompatibleProvider {
         req: reqwest::RequestBuilder,
         credential: &str,
     ) -> reqwest::RequestBuilder {
-        match &self.auth_header {
+        let req = match &self.auth_header {
             AuthStyle::Bearer => req.header("Authorization", format!("Bearer {credential}")),
             AuthStyle::XApiKey => req.header("x-api-key", credential),
             AuthStyle::Custom(header) => req.header(header, credential),
+        };
+        match self.app_title.as_deref() {
+            Some(title) => req.header("X-Title", title),
+            None => req,
         }
     }
 
@@ -1628,6 +1642,7 @@ impl Provider for OpenAiCompatibleProvider {
         let url = self.chat_completions_url();
         let client = self.http_client();
         let auth_header = self.auth_header.clone();
+        let app_title = self.app_title.clone();
 
         // Use a channel to bridge the async HTTP response to the stream
         let (tx, rx) = tokio::sync::mpsc::channel::<StreamResult<StreamChunk>>(100);
@@ -1644,6 +1659,9 @@ impl Provider for OpenAiCompatibleProvider {
                 AuthStyle::XApiKey => req_builder.header("x-api-key", &credential),
                 AuthStyle::Custom(header) => req_builder.header(header, &credential),
             };
+            if let Some(title) = app_title {
+                req_builder = req_builder.header("X-Title", title);
+            }
 
             // Set accept header for streaming
             req_builder = req_builder.header("Accept", "text/event-stream");
@@ -2377,6 +2395,58 @@ mod tests {
         assert!(caps.native_tool_calling);
         assert!(caps.vision);
         assert_eq!(p.user_agent.as_deref(), Some("gloamy-test/vision"));
+    }
+
+    async fn titles_received(app_title: Option<&str>) -> Vec<Option<String>> {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "choices": [{"message": {"content": "ok"}}]
+            })))
+            .mount(&server)
+            .await;
+
+        let mut provider = make_provider("Test", &server.uri(), Some("test-key"));
+        if let Some(title) = app_title {
+            provider = provider.with_app_title(title);
+        }
+        provider
+            .chat_with_system(None, "hello", "test-model", 0.7)
+            .await
+            .expect("chat request should succeed");
+        let _ = provider
+            .stream_chat_with_system(None, "hello", "test-model", 0.7, StreamOptions::new(true))
+            .collect::<Vec<_>>()
+            .await;
+
+        server
+            .received_requests()
+            .await
+            .expect("requests should be recorded")
+            .iter()
+            .map(|request| {
+                request
+                    .headers
+                    .get("x-title")
+                    .map(|value| value.to_str().expect("ascii title").to_string())
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn app_title_is_sent_with_chat_and_stream_requests() {
+        assert_eq!(
+            titles_received(Some("Gloamy")).await,
+            vec![Some("Gloamy".to_string()), Some("Gloamy".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn app_title_is_absent_by_default() {
+        assert_eq!(titles_received(None).await, vec![None, None]);
     }
 
     #[test]

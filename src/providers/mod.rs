@@ -776,6 +776,39 @@ pub async fn api_error(provider: &str, response: reqwest::Response) -> anyhow::E
     anyhow::anyhow!("{provider} API error ({status}): {sanitized}")
 }
 
+fn is_trustedrouter_key(key: &str) -> bool {
+    key.trim().starts_with("sk-tr-")
+}
+
+/// Whether `key` may be sent to provider `name`.
+///
+/// Model routes, delegate agents, `/models` switches and memory embeddings hand the main
+/// `api_key` to other providers. TrustedRouter keys are recognizable by prefix, so
+/// TrustedRouter only gets its own keys, and those only go to TrustedRouter or to a URL the
+/// user typed.
+pub(crate) fn key_fits_provider(name: &str, key: &str) -> bool {
+    match name {
+        "trustedrouter" => is_trustedrouter_key(key),
+        name if name.starts_with("custom:") || name.starts_with("anthropic-custom:") => true,
+        _ => !is_trustedrouter_key(key),
+    }
+}
+
+/// Whether `key` may be sent to `url`: the same rule for a configured `api_url`.
+pub(crate) fn key_fits_url(url: &str, key: &str) -> bool {
+    let is_trustedrouter_url = reqwest::Url::parse(url.trim())
+        .is_ok_and(|url| url.host_str() == Some("api.trustedrouter.com"));
+    is_trustedrouter_key(key) == is_trustedrouter_url
+}
+
+/// `api_key` if provider `name`, optionally pointed at `api_url`, may use it.
+fn usable_key<'a>(name: &str, api_key: Option<&'a str>, api_url: Option<&str>) -> Option<&'a str> {
+    api_key.filter(|key| {
+        key_fits_provider(name, key)
+            || (is_trustedrouter_key(key) && api_url.is_some_and(|url| key_fits_url(url, key)))
+    })
+}
+
 /// Resolve API key for a provider from config and environment variables.
 ///
 /// Resolution order:
@@ -844,6 +877,7 @@ fn resolve_provider_credential(name: &str, credential_override: Option<&str>) ->
         "cloudflare" | "cloudflare-ai" => vec!["CLOUDFLARE_API_KEY"],
         "ovhcloud" | "ovh" => vec!["OVH_AI_ENDPOINTS_ACCESS_TOKEN"],
         "astrai" => vec!["ASTRAI_API_KEY"],
+        "trustedrouter" => vec!["TRUSTEDROUTER_API_KEY"],
         "llamacpp" | "llama.cpp" => vec!["LLAMACPP_API_KEY"],
         "sglang" => vec!["SGLANG_API_KEY"],
         "vllm" => vec!["VLLM_API_KEY"],
@@ -874,7 +908,7 @@ fn resolve_provider_credential(name: &str, credential_override: Option<&str>) ->
     for env_var in ["GLOAMY_API_KEY", "API_KEY"] {
         if let Ok(value) = std::env::var(env_var) {
             let value = value.trim();
-            if !value.is_empty() {
+            if !value.is_empty() && key_fits_provider(name, value) {
                 return Some(value.to_string());
             }
         }
@@ -932,6 +966,7 @@ pub fn create_provider_with_options(
     api_key: Option<&str>,
     options: &ProviderRuntimeOptions,
 ) -> anyhow::Result<Box<dyn Provider>> {
+    let api_key = api_key.filter(|key| key_fits_provider(name, key));
     match name {
         "codex-app-server" => {
             validate_codex_app_server_profile_override(options)?;
@@ -966,6 +1001,7 @@ fn create_provider_with_url_and_options(
         return Ok(Box::new(codex_app_server::CodexAppServerProvider::new()));
     }
 
+    let api_key = usable_key(name, api_key, api_url);
     let qwen_oauth_context = is_qwen_oauth_alias(name).then(|| resolve_qwen_oauth_context(api_key));
 
     // Resolve credential and break static-analysis taint chain from the
@@ -1226,6 +1262,16 @@ fn create_provider_with_url_and_options(
         "astrai" => Ok(Box::new(OpenAiCompatibleProvider::new(
             "Astrai", "https://as-trai.com/v1", key, AuthStyle::Bearer,
         ))),
+        "trustedrouter" => Ok(Box::new(
+            OpenAiCompatibleProvider::new_with_vision(
+                "TrustedRouter",
+                "https://api.trustedrouter.com/v1",
+                key,
+                AuthStyle::Bearer,
+                true,
+            )
+            .with_app_title("Gloamy"),
+        )),
 
         // ── Cloud AI endpoints ───────────────────────────────
         "ovhcloud" | "ovh" => Ok(Box::new(openai::OpenAiProvider::with_base_url(
@@ -1734,6 +1780,12 @@ pub fn list_providers() -> Vec<ProviderInfo> {
             name: "ovhcloud",
             display_name: "OVHcloud AI Endpoints",
             aliases: &["ovh"],
+            local: false,
+        },
+        ProviderInfo {
+            name: "trustedrouter",
+            display_name: "TrustedRouter",
+            aliases: &[],
             local: false,
         },
     ]
@@ -2340,6 +2392,83 @@ mod tests {
         assert!(create_provider("astrai", Some("sk-astrai-test")).is_ok());
     }
 
+    #[test]
+    fn factory_trustedrouter() {
+        let provider = create_provider("trustedrouter", Some("provider-test-credential"))
+            .expect("trustedrouter should resolve");
+        assert!(provider.supports_vision());
+        assert!(provider.supports_native_tools());
+        assert!(create_provider("trustedrouter", None).is_ok());
+        assert!(list_providers()
+            .iter()
+            .any(|provider| provider.name == "trustedrouter"));
+    }
+
+    #[test]
+    fn resolve_provider_credential_uses_trustedrouter_env_key() {
+        let _env_lock = env_lock();
+        let _own_guard = EnvGuard::set("TRUSTEDROUTER_API_KEY", Some("trustedrouter-key"));
+        let _openrouter_guard = EnvGuard::set("OPENROUTER_API_KEY", Some("openrouter-key"));
+
+        assert_eq!(
+            resolve_provider_credential("trustedrouter", None).as_deref(),
+            Some("trustedrouter-key")
+        );
+        assert_eq!(
+            resolve_provider_credential("openrouter", None).as_deref(),
+            Some("openrouter-key")
+        );
+    }
+
+    #[test]
+    fn trustedrouter_and_other_providers_do_not_share_keys() {
+        let _env_lock = env_lock();
+        let _unset = [
+            "TRUSTEDROUTER_API_KEY",
+            "OPENAI_API_KEY",
+            "GLOAMY_API_KEY",
+            "API_KEY",
+        ]
+        .map(|name| EnvGuard::set(name, None));
+        let runtime = tokio::runtime::Runtime::new().expect("test runtime");
+
+        // The key is dropped, so the request stops before anything is sent.
+        for (name, foreign_key) in [
+            ("trustedrouter", "openai-config-key"),
+            ("openai", "sk-tr-config-key"),
+        ] {
+            let provider =
+                create_provider_with_url(name, Some(foreign_key), None).expect("provider");
+            let error = runtime
+                .block_on(provider.chat_with_system(None, "hello", "test-model", 0.7))
+                .expect_err("a foreign key must not be used");
+            assert!(error.to_string().contains("API key not set"), "{error}");
+        }
+
+        assert!(key_fits_provider("trustedrouter", " sk-tr-config-key "));
+        assert!(key_fits_provider(
+            "custom:https://example.com/v1",
+            "sk-tr-config-key"
+        ));
+
+        // `openai` with an `api_url` at TrustedRouter keeps the key, at any other host it does not.
+        let key = Some("sk-tr-config-key");
+        for (url, expected) in [
+            ("https://API.trustedrouter.com/v1", key),
+            ("https://api.trustedrouter.com.example.com/v1", None),
+            ("https://api.openai.com/v1", None),
+        ] {
+            assert_eq!(usable_key("openai", key, Some(url)), expected, "{url}");
+        }
+
+        let _generic = EnvGuard::set("GLOAMY_API_KEY", Some("generic-key"));
+        assert!(resolve_provider_credential("trustedrouter", None).is_none());
+        assert_eq!(
+            resolve_provider_credential("openai", None).as_deref(),
+            Some("generic-key")
+        );
+    }
+
     // ── Custom / BYOP provider ─────────────────────────────
 
     #[test]
@@ -2660,6 +2789,7 @@ mod tests {
             "copilot",
             "nvidia",
             "astrai",
+            "trustedrouter",
             "ovhcloud",
         ];
         for name in providers {

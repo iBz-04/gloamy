@@ -33,7 +33,7 @@ const SCHEMA_FIELDS: Record<string, SchemaField[]> = {
   '_root': [
     { key: 'api_key', description: 'API key for the selected provider (e.g. OpenAI, Anthropic)', type: 'string', example: '"sk-..."' },
     { key: 'api_url', description: 'Base URL override for provider API (e.g. remote Ollama)', type: 'string', example: '"http://10.0.0.1:11434"' },
-    { key: 'default_provider', description: 'Provider ID or alias', type: 'string', example: '"openai"', options: ['openai', 'anthropic', 'gemini', 'ollama', 'openrouter', 'glm', 'compatible'] },
+    { key: 'default_provider', description: 'Provider ID or alias', type: 'string', example: '"openai"', options: ['openai', 'anthropic', 'gemini', 'ollama', 'openrouter', 'trustedrouter', 'glm', 'compatible'] },
     { key: 'default_model', description: 'Default model routed through the selected provider', type: 'string', example: '"gpt-4o"' },
     { key: 'default_temperature', description: 'Model temperature (0.0–2.0)', type: 'number', default: '0.7', example: '0.7' },
   ],
@@ -110,7 +110,7 @@ const SCHEMA_FIELDS: Record<string, SchemaField[]> = {
     { key: 'archive_after_days', description: 'Archive session files older than N days', type: 'number', default: '7' },
     { key: 'purge_after_days', description: 'Purge archived files older than N days', type: 'number', default: '30' },
     { key: 'conversation_retention_days', description: 'Prune conversation rows older than N days (sqlite)', type: 'number', default: '30' },
-    { key: 'embedding_provider', description: 'Embedding provider for semantic search', type: 'string', default: '"none"', options: ['none', 'openai', 'custom:URL'] },
+    { key: 'embedding_provider', description: 'Embedding provider for semantic search', type: 'string', default: '"none"', options: ['none', 'openai', 'trustedrouter', 'custom:URL'] },
     { key: 'embedding_model', description: 'Embedding model name', type: 'string', default: '"text-embedding-3-small"' },
     { key: 'embedding_dimensions', description: 'Embedding vector dimensions', type: 'number', default: '1536' },
     { key: 'vector_weight', description: 'Vector similarity weight in hybrid search (0.0–1.0)', type: 'number', default: '0.7' },

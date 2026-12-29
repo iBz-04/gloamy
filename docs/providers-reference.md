@@ -22,6 +22,10 @@ For resilient fallback chains (`reliability.fallback_providers`), each fallback
 provider resolves credentials independently. The primary provider's explicit
 credential is not reused for fallback providers.
 
+TrustedRouter keys (`sk-tr-...`) are only sent to `trustedrouter`, to a `custom:` URL, or
+to an `api_url` at `api.trustedrouter.com`, and `trustedrouter` ignores keys of other
+providers. The same holds for memory embeddings and speech replies.
+
 ## Provider Catalog
 
 | Canonical ID | Aliases | Local | Provider-specific env var(s) |
@@ -63,6 +67,7 @@ credential is not reused for fallback providers.
 | `vllm` | — | Yes | `VLLM_API_KEY` (optional) |
 | `osaurus` | — | Yes | `OSAURUS_API_KEY` (optional; defaults to `"osaurus"`) |
 | `nvidia` | `nvidia-nim`, `build.nvidia.com` | No | `NVIDIA_API_KEY` |
+| `trustedrouter` | — | No | `TRUSTEDROUTER_API_KEY` |
 
 ### Vercel AI Gateway Notes
 

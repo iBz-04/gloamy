@@ -410,7 +410,7 @@ allowed_roots = ["~/Desktop/projects", "/opt/shared-repo"]
 |---|---|---|
 | `backend` | `sqlite` | `sqlite`, `lucid`, `markdown`, `none` |
 | `auto_save` | `true` | persist user-stated inputs only (assistant outputs are excluded) |
-| `embedding_provider` | `none` | `none`, `openai`, or custom endpoint |
+| `embedding_provider` | `none` | `none`, `openai`, `trustedrouter`, or custom endpoint |
 | `embedding_model` | `text-embedding-3-small` | embedding model ID, or `hint:<name>` route |
 | `embedding_dimensions` | `1536` | expected vector size for selected embedding model |
 | `vector_weight` | `0.7` | hybrid ranking vector weight |
@@ -780,6 +780,7 @@ Standard provider API keys can be set via environment:
 | `COHERE_API_KEY` | Cohere |
 | `FIREWORKS_API_KEY` | Fireworks |
 | `OPENROUTER_API_KEY` | OpenRouter |
+| `TRUSTEDROUTER_API_KEY` | TrustedRouter |
 
 ### Service Management
 

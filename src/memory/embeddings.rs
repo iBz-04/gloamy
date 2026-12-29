@@ -171,6 +171,7 @@ pub fn create_embedding_provider(
     model: &str,
     dims: usize,
 ) -> Box<dyn EmbeddingProvider> {
+    let api_key = api_key.filter(|key| crate::providers::key_fits_provider(provider, key));
     match provider {
         "openai" => {
             let key = api_key.unwrap_or("");
@@ -185,6 +186,15 @@ pub fn create_embedding_provider(
             let key = api_key.unwrap_or("");
             Box::new(OpenAiEmbedding::new(
                 "https://openrouter.ai/api/v1",
+                key,
+                model,
+                dims,
+            ))
+        }
+        "trustedrouter" => {
+            let key = api_key.unwrap_or("");
+            Box::new(OpenAiEmbedding::new(
+                "https://api.trustedrouter.com/v1",
                 key,
                 model,
                 dims,
@@ -235,6 +245,18 @@ mod tests {
         let p = create_embedding_provider(
             "openrouter",
             Some("sk-or-test"),
+            "openai/text-embedding-3-small",
+            1536,
+        );
+        assert_eq!(p.name(), "openai"); // uses OpenAiEmbedding internally
+        assert_eq!(p.dimensions(), 1536);
+    }
+
+    #[test]
+    fn factory_trustedrouter() {
+        let p = create_embedding_provider(
+            "trustedrouter",
+            Some("sk-tr-test"),
             "openai/text-embedding-3-small",
             1536,
         );

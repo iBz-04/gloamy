@@ -173,6 +173,18 @@ pub fn all_integrations() -> Vec<IntegrationEntry> {
             },
         },
         IntegrationEntry {
+            name: "TrustedRouter",
+            description: "Many models, 1 API key",
+            category: IntegrationCategory::AiModel,
+            status_fn: |c| {
+                if c.default_provider.as_deref() == Some("trustedrouter") && c.api_key.is_some() {
+                    IntegrationStatus::Active
+                } else {
+                    IntegrationStatus::Available
+                }
+            },
+        },
+        IntegrationEntry {
             name: "Anthropic",
             description: "Claude 3.5/4 Sonnet & Opus",
             category: IntegrationCategory::AiModel,
