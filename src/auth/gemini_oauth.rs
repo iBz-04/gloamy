@@ -557,7 +557,7 @@ mod tests {
 
     #[test]
     fn authorize_url_contains_required_params() {
-        // Isolate environment changes so this test cannot leak into other test modules.
+        let _env = crate::util::TEST_ENV_LOCK.blocking_lock();
         let _client_id_guard = EnvVarRestore::set("GEMINI_OAUTH_CLIENT_ID", "test-client-id");
         let _client_secret_guard =
             EnvVarRestore::set("GEMINI_OAUTH_CLIENT_SECRET", "test-client-secret");

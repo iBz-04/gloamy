@@ -691,12 +691,8 @@ mod tests {
         }
     }
 
-    /// Tests run in parallel but share one environment, so any test that sets
-    /// or reads the Codex URL variables holds this lock.
-    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        LOCK.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn env_lock() -> tokio::sync::MutexGuard<'static, ()> {
+        crate::util::TEST_ENV_LOCK.blocking_lock()
     }
 
     #[test]
