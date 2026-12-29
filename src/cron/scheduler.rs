@@ -461,6 +461,13 @@ mod tests {
         }
     }
 
+    /// How the platform words a process exit.
+    const EXIT_STATUS: &str = if cfg!(windows) {
+        "exit code"
+    } else {
+        "exit status"
+    };
+
     fn unique_component(prefix: &str) -> String {
         format!("{prefix}-{}", uuid::Uuid::new_v4())
     }
@@ -475,7 +482,7 @@ mod tests {
         let (success, output) = run_job_command(&config, &security, &job).await;
         assert!(success);
         assert!(output.contains("scheduler-ok"));
-        assert!(output.contains("status=exit status: 0"));
+        assert!(output.contains(&format!("status={EXIT_STATUS}: 0")));
     }
 
     #[tokio::test]
@@ -488,7 +495,7 @@ mod tests {
         let (success, output) = run_job_command(&config, &security, &job).await;
         assert!(!success);
         assert!(output.contains("definitely_missing_file_for_scheduler_test"));
-        assert!(output.contains("status=exit status:"));
+        assert!(output.contains(&format!("status={EXIT_STATUS}:")));
     }
 
     #[tokio::test]
