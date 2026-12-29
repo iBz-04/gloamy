@@ -28,11 +28,11 @@ uname -m
 
 # Download the appropriate binary
 # For 64-bit (aarch64):
-curl -LO https://github.com/iBz-04/gloamy/releases/latest/download/gloamy-aarch64-linux-android.tar.gz
+curl -LO https://github.com/antinet-ai/gloamy/releases/latest/download/gloamy-aarch64-linux-android.tar.gz
 tar xzf gloamy-aarch64-linux-android.tar.gz
 
 # For 32-bit (armv7):
-curl -LO https://github.com/iBz-04/gloamy/releases/latest/download/gloamy-armv7-linux-androideabi.tar.gz
+curl -LO https://github.com/antinet-ai/gloamy/releases/latest/download/gloamy-armv7-linux-androideabi.tar.gz
 tar xzf gloamy-armv7-linux-androideabi.tar.gz
 ```
 

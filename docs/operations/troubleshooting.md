@@ -199,8 +199,8 @@ journalctl --user -u gloamy.service -f
 Both still work:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/iBz-04/gloamy/main/scripts/bootstrap.sh | bash
-curl -fsSL https://raw.githubusercontent.com/iBz-04/gloamy/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/antinet-ai/gloamy/main/scripts/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/antinet-ai/gloamy/main/scripts/install.sh | bash
 ```
 
 `install.sh` is a compatibility entry and forwards/falls back to bootstrap behavior.

@@ -15,7 +15,7 @@
 Install it with a [Rust toolchain](https://rustup.rs):
 
 ```bash
-cargo install --locked --git https://github.com/iBz-04/gloamy gloamy
+cargo install --locked --git https://github.com/antinet-ai/gloamy gloamy
 ```
 
 Pick a model and set it up:
