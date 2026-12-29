@@ -13,18 +13,19 @@ gloamy --version
 
 Typical locations:
 
-- Homebrew: `/opt/homebrew/bin/gloamy` (Apple Silicon) or `/usr/local/bin/gloamy` (Intel)
+- Install script: `~/.local/bin/gloamy`
 - Cargo/bootstrap/manual: `~/.cargo/bin/gloamy`
 
 If both exist, your shell `PATH` order decides which one runs.
 
 ## 2) Update on macOS
 
-### A) Homebrew install
+### A) Install script
+
+Run it again:
 
 ```bash
-brew update
-brew upgrade gloamy
+curl -fsSL https://gloamy.antinet.co/install.sh | sh
 gloamy --version
 ```
 
@@ -71,10 +72,10 @@ Service artifacts removed by `service uninstall`:
 
 ### B) Remove the binary by install method
 
-Homebrew:
+Install script:
 
 ```bash
-brew uninstall gloamy
+rm -f ~/.local/bin/gloamy
 ```
 
 Cargo/bootstrap/manual (`~/.cargo/bin/gloamy`):

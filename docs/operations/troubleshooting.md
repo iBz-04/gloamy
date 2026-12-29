@@ -194,16 +194,15 @@ Linux logs:
 journalctl --user -u gloamy.service -f
 ```
 
-## Legacy Installer Compatibility
+## Install script
 
-Both still work:
+### "gloamy does not run on this system"
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/antinet-ai/gloamy/main/scripts/bootstrap.sh | bash
-curl -fsSL https://raw.githubusercontent.com/antinet-ai/gloamy/main/scripts/install.sh | bash
-```
+The download needs glibc 2.35 or newer on Linux, such as Ubuntu 22.04 or Debian 12. Version 1.0.0 needed 2.39. On older systems, and on Alpine, use Docker or `cargo install gloamy --locked`.
 
-`install.sh` is a compatibility entry and forwards/falls back to bootstrap behavior.
+### `gloamy` is not found after installing
+
+Open a new terminal, so it picks up the changed PATH.
 
 ## Still Stuck?
 

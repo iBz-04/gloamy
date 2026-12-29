@@ -12,10 +12,16 @@
 
 ## Quick start
 
-Install it with a [Rust toolchain](https://rustup.rs):
+Install it on Mac or Linux:
 
 ```bash
-cargo install --locked --git https://github.com/antinet-ai/gloamy gloamy
+curl -fsSL https://gloamy.antinet.co/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://gloamy.antinet.co/install.ps1 | iex
 ```
 
 Pick a model and set it up:
