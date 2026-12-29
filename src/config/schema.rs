@@ -4349,6 +4349,19 @@ impl Config {
             }
         }
 
+        // API Key: TRUSTEDROUTER_API_KEY overrides when provider is TrustedRouter.
+        if self
+            .default_provider
+            .as_deref()
+            .is_some_and(|provider| provider.trim().eq_ignore_ascii_case("trustedrouter"))
+        {
+            if let Ok(key) = std::env::var("TRUSTEDROUTER_API_KEY") {
+                if !key.is_empty() {
+                    self.api_key = Some(key);
+                }
+            }
+        }
+
         // Model: GLOAMY_MODEL or MODEL
         if let Ok(model) = std::env::var("GLOAMY_MODEL").or_else(|_| std::env::var("MODEL")) {
             if !model.is_empty() {
@@ -6052,6 +6065,26 @@ default_temperature = 0.7
 
         std::env::remove_var("GLOAMY_PROVIDER");
         std::env::remove_var("OPENROUTER_API_KEY");
+    }
+
+    #[test]
+    async fn env_override_trustedrouter_api_key_applies_only_to_trustedrouter() {
+        let _env_guard = env_override_lock().await;
+        std::env::set_var("TRUSTEDROUTER_API_KEY", "trustedrouter-test-key");
+
+        let mut config = Config::default();
+        config.default_provider = Some("anthropic".to_string());
+        config.api_key = Some("stale-config-key".to_string());
+        config.apply_env_overrides();
+        assert_eq!(config.api_key.as_deref(), Some("stale-config-key"));
+
+        std::env::set_var("GLOAMY_PROVIDER", "trustedrouter");
+        config.apply_env_overrides();
+        assert_eq!(config.default_provider.as_deref(), Some("trustedrouter"));
+        assert_eq!(config.api_key.as_deref(), Some("trustedrouter-test-key"));
+
+        std::env::remove_var("GLOAMY_PROVIDER");
+        std::env::remove_var("TRUSTEDROUTER_API_KEY");
     }
 
     #[test]

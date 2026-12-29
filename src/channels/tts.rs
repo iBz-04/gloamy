@@ -43,7 +43,10 @@ fn resolve_tts_api_key(config: &TtsConfig, api_key_override: Option<&str>) -> Re
         }
     }
 
-    if let Some(value) = api_key_override.map(str::trim).filter(|v| !v.is_empty()) {
+    if let Some(value) = api_key_override
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && crate::providers::key_fits_url(&config.api_url, v))
+    {
         return Ok(value.to_string());
     }
 
@@ -194,6 +197,15 @@ mod tests {
             .await
             .expect_err("expected missing-key failure");
         assert!(error.to_string().contains("TTS API key"));
+    }
+
+    #[test]
+    fn resolve_tts_api_key_sends_a_trustedrouter_main_key_only_to_trustedrouter() {
+        for (host, is_used) in [("api.openai.com", false), ("api.trustedrouter.com", true)] {
+            let config = sample_tts_config(format!("https://{host}/v1/audio/speech"));
+            let key = resolve_tts_api_key(&config, Some("sk-tr-main-key"));
+            assert_eq!(key.ok().as_deref() == Some("sk-tr-main-key"), is_used);
+        }
     }
 
     #[tokio::test]

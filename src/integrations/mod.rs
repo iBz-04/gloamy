@@ -116,6 +116,12 @@ fn show_integration_info(config: &Config, name: &str) -> Result<()> {
             println!("    2. Run: gloamy onboard");
             println!("    Access 200+ models with one key.");
         }
+        "TrustedRouter" => {
+            println!("  Setup:");
+            println!("    1. Get API key at https://trustedrouter.com/console/api-keys");
+            println!("    2. Run: gloamy onboard");
+            println!("    3. List models: gloamy models refresh --provider trustedrouter");
+        }
         "Ollama" => {
             println!("  Setup:");
             println!("    1. Install: brew install ollama");

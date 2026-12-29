@@ -22,6 +22,13 @@ For resilient fallback chains (`reliability.fallback_providers`), each fallback
 provider resolves credentials independently. The primary provider's explicit
 credential is not reused for fallback providers.
 
+A TrustedRouter key (`sk-tr-...`) in `api_key`, `GLOAMY_API_KEY` or `API_KEY` is only sent to
+`trustedrouter`, to a `custom:` URL, or to an `api_url` at `api.trustedrouter.com` for the
+providers that use `api_url`. `trustedrouter` ignores other providers' keys in those three
+places. Memory embeddings and speech replies treat the main `api_key` the same way.
+Provider-specific variables such as `OPENAI_API_KEY`, and the speech settings `tts.api_key`
+and `TTS_API_KEY`, are used as they are.
+
 ## Provider Catalog
 
 | Canonical ID | Aliases | Local | Provider-specific env var(s) |
@@ -64,6 +71,7 @@ credential is not reused for fallback providers.
 | `vllm` | — | Yes | `VLLM_API_KEY` (optional) |
 | `osaurus` | — | Yes | `OSAURUS_API_KEY` (optional; defaults to `"osaurus"`) |
 | `nvidia` | `nvidia-nim`, `build.nvidia.com` | No | `NVIDIA_API_KEY` |
+| `trustedrouter` | — | No | `TRUSTEDROUTER_API_KEY` |
 
 ### Anthropic Notes
 

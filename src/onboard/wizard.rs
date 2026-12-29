@@ -15,7 +15,7 @@ use crate::providers::{
 };
 use anyhow::{bail, Context, Result};
 use console::style;
-use dialoguer::{Confirm, Input, Select};
+use dialoguer::{Confirm, FuzzySelect, Input, Select};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -107,7 +107,7 @@ const BANNER: &str = r"
     ⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡⚡
 ";
 
-const LIVE_MODEL_MAX_OPTIONS: usize = 120;
+const LIVE_MODEL_MAX_OPTIONS: usize = 2_000;
 const MODEL_PREVIEW_LIMIT: usize = 20;
 const MODEL_CACHE_FILE: &str = "models_cache.json";
 const MODEL_CACHE_TTL_SECS: u64 = 12 * 60 * 60;
@@ -727,6 +727,7 @@ fn allows_unauthenticated_model_fetch(provider_name: &str) -> bool {
             | "venice"
             | "astrai"
             | "nvidia"
+            | "trustedrouter"
     )
 }
 
@@ -1078,6 +1079,29 @@ fn curated_models_for_provider(provider_name: &str) -> Vec<(String, String)> {
                 "Llama 3.1 Nemotron Ultra 253B v1 (max quality)".to_string(),
             ),
         ],
+        "trustedrouter" => vec![
+            (
+                "anthropic/claude-sonnet-4.6".to_string(),
+                "Claude Sonnet 4.6 (balanced, recommended)".to_string(),
+            ),
+            ("openai/gpt-5.2".to_string(), "GPT-5.2".to_string()),
+            (
+                "openai/gpt-5-mini".to_string(),
+                "GPT-5 mini (fast, cost-efficient)".to_string(),
+            ),
+            (
+                "google/gemini-3.1-pro-preview".to_string(),
+                "Gemini 3.1 Pro Preview".to_string(),
+            ),
+            (
+                "deepseek/deepseek-v3.2".to_string(),
+                "DeepSeek V3.2 (agentic + affordable)".to_string(),
+            ),
+            (
+                "meta-llama/llama-4-maverick".to_string(),
+                "Llama 4 Maverick (open model)".to_string(),
+            ),
+        ],
         "astrai" => vec![
             (
                 "anthropic/claude-sonnet-4.6".to_string(),
@@ -1225,6 +1249,7 @@ fn supports_live_model_fetch(provider_name: &str) -> bool {
             | "zai"
             | "qwen"
             | "nvidia"
+            | "trustedrouter"
     )
 }
 
@@ -1252,6 +1277,9 @@ fn models_endpoint_for_provider(provider_name: &str) -> Option<&'static str> {
             "qwen" => Some("https://dashscope.aliyuncs.com/compatible-mode/v1/models"),
             "nvidia" => Some("https://integrate.api.nvidia.com/v1/models"),
             "astrai" => Some("https://as-trai.com/v1/models"),
+            "trustedrouter" => {
+                Some("https://api.trustedrouter.com/v1/models?output_modalities=text&view=compact")
+            }
             "anet" => Some("http://127.0.0.1:11434/v1/models"),
             "llamacpp" => Some("http://localhost:8080/v1/models"),
             "sglang" => Some("http://localhost:30000/v1/models"),
@@ -1532,6 +1560,22 @@ fn resolve_live_models_endpoint(
     models_endpoint_for_provider(provider_name).map(str::to_string)
 }
 
+/// Key to send with a model list request. TrustedRouter's list is public, so it gets none.
+fn model_list_credential<'a>(provider_name: &str, api_key: Option<&'a str>) -> Option<&'a str> {
+    api_key.filter(|_| provider_name != "trustedrouter")
+}
+
+/// The main `api_key` if `provider_name` may be sent it, else "". `models refresh` asks any
+/// provider for its list with the one configured key.
+fn main_key_for_provider<'a>(provider_name: &str, api_key: &'a str) -> &'a str {
+    let key = api_key.trim();
+    if crate::providers::key_fits_provider(provider_name, key) {
+        key
+    } else {
+        ""
+    }
+}
+
 fn fetch_live_models_for_provider(
     provider_name: &str,
     api_key: &str,
@@ -1540,7 +1584,8 @@ fn fetch_live_models_for_provider(
     let requested_provider_name = provider_name;
     let provider_name = canonical_provider_name(provider_name);
     let ollama_remote = provider_name == "ollama" && ollama_uses_remote_endpoint(provider_api_url);
-    let api_key = if api_key.trim().is_empty() {
+    let main_key = main_key_for_provider(provider_name, api_key);
+    let api_key = if main_key.is_empty() {
         if provider_name == "ollama" && !ollama_remote {
             None
         } else {
@@ -1560,7 +1605,7 @@ fn fetch_live_models_for_provider(
                 .filter(|value| !value.is_empty())
         }
     } else {
-        Some(api_key.trim().to_string())
+        Some(main_key.to_string())
     };
 
     let models = match provider_name {
@@ -1599,7 +1644,7 @@ fn fetch_live_models_for_provider(
                     allows_unauthenticated_model_fetch(requested_provider_name);
                 fetch_openai_compatible_models(
                     &endpoint,
-                    api_key.as_deref(),
+                    model_list_credential(provider_name, api_key.as_deref()),
                     allow_unauthenticated,
                 )?
             } else {
@@ -2209,7 +2254,7 @@ async fn setup_provider(workspace_dir: &Path) -> Result<(String, String, String,
     let tiers = vec![
         "⭐ Recommended (OpenAI, Anthropic, OpenRouter, Venice, Gemini)",
         "⚡ Fast inference (Groq, Fireworks, Together AI, NVIDIA NIM)",
-        "🌐 Gateway / proxy (Vercel AI, Cloudflare AI, Amazon Bedrock)",
+        "🌐 Gateway / proxy (Vercel AI, Cloudflare AI, TrustedRouter, Amazon Bedrock)",
         "🔬 Specialized (Moonshot/Kimi, GLM/Zhipu, MiniMax, Qwen/DashScope, Qianfan, Z.AI, Synthetic, OpenCode Zen, Cohere)",
         "🏠 Local / private (Ollama, llama.cpp server, vLLM — no API key needed)",
         "🔧 Custom — bring your own OpenAI-compatible API",
@@ -2258,6 +2303,7 @@ async fn setup_provider(workspace_dir: &Path) -> Result<(String, String, String,
                 "astrai",
                 "Astrai — compliant AI routing (PII stripping, cost optimization)",
             ),
+            ("trustedrouter", "TrustedRouter — many models, 1 API key"),
             ("bedrock", "Amazon Bedrock — AWS managed models"),
         ],
         3 => vec![
@@ -2705,6 +2751,7 @@ async fn setup_provider(workspace_dir: &Path) -> Result<(String, String, String,
                 "bedrock" => "https://console.aws.amazon.com/iam",
                 "gemini" => "https://aistudio.google.com/app/apikey",
                 "astrai" => "https://as-trai.com",
+                "trustedrouter" => "https://trustedrouter.com/console/api-keys",
                 _ => "",
             }
         };
@@ -2916,13 +2963,14 @@ async fn setup_provider(workspace_dir: &Path) -> Result<(String, String, String,
         "Custom model ID (type manually)".to_string(),
     ));
 
+    // Plain text, because the filter matches on what the label contains.
     let model_labels: Vec<String> = model_options
         .iter()
-        .map(|(model_id, label)| format!("{label} — {}", style(model_id).dim()))
+        .map(|(model_id, label)| format!("{label} — {model_id}"))
         .collect();
 
-    let model_idx = Select::new()
-        .with_prompt("  Select your default model")
+    let model_idx = FuzzySelect::new()
+        .with_prompt("  Select your default model (type to filter)")
         .items(&model_labels)
         .default(0)
         .interact()?;
@@ -3008,6 +3056,7 @@ fn provider_env_var(name: &str) -> &'static str {
         "gemini" => "GEMINI_API_KEY",
         "nvidia" | "nvidia-nim" | "build.nvidia.com" => "NVIDIA_API_KEY",
         "astrai" => "ASTRAI_API_KEY",
+        "trustedrouter" => "TRUSTEDROUTER_API_KEY",
         _ => "API_KEY",
     }
 }
@@ -5573,6 +5622,7 @@ mod tests {
         assert!(allows_unauthenticated_model_fetch("nvidia-nim"));
         assert!(allows_unauthenticated_model_fetch("build.nvidia.com"));
         assert!(allows_unauthenticated_model_fetch("astrai"));
+        assert!(allows_unauthenticated_model_fetch("trustedrouter"));
         assert!(allows_unauthenticated_model_fetch("ollama"));
         assert!(allows_unauthenticated_model_fetch("llamacpp"));
         assert!(allows_unauthenticated_model_fetch("llama.cpp"));
@@ -5622,11 +5672,37 @@ mod tests {
         assert!(supports_live_model_fetch("sglang"));
         assert!(supports_live_model_fetch("vllm"));
         assert!(supports_live_model_fetch("astrai"));
+        assert!(supports_live_model_fetch("trustedrouter"));
         assert!(supports_live_model_fetch("venice"));
         assert!(supports_live_model_fetch("glm-cn"));
         assert!(supports_live_model_fetch("qwen-intl"));
         assert!(!supports_live_model_fetch("minimax-cn"));
         assert!(!supports_live_model_fetch("unknown-provider"));
+    }
+
+    #[test]
+    fn model_list_credential_is_not_sent_to_trustedrouter() {
+        assert_eq!(model_list_credential("trustedrouter", Some("key")), None);
+        assert_eq!(model_list_credential("openai", Some("key")), Some("key"));
+    }
+
+    #[test]
+    fn a_trustedrouter_main_key_is_not_used_to_list_other_providers_models() {
+        let key = " sk-tr-main-key ";
+        assert_eq!(
+            main_key_for_provider("trustedrouter", key),
+            "sk-tr-main-key"
+        );
+        for provider in ["openrouter", "openai", "anthropic", "gemini"] {
+            assert_eq!(main_key_for_provider(provider, key), "", "{provider}");
+            assert_eq!(main_key_for_provider(provider, "other-key"), "other-key");
+        }
+    }
+
+    #[test]
+    fn curated_models_for_trustedrouter_start_with_the_default_model() {
+        let models = curated_models_for_provider("trustedrouter");
+        assert_eq!(models[0].0, default_model_for_provider("trustedrouter"));
     }
 
     #[test]
@@ -5746,6 +5822,10 @@ mod tests {
         assert_eq!(
             models_endpoint_for_provider("vllm"),
             Some("http://localhost:8000/v1/models")
+        );
+        assert_eq!(
+            models_endpoint_for_provider("trustedrouter"),
+            Some("https://api.trustedrouter.com/v1/models?output_modalities=text&view=compact")
         );
         assert_eq!(models_endpoint_for_provider("perplexity"), None);
         assert_eq!(models_endpoint_for_provider("unknown-provider"), None);
@@ -6032,6 +6112,7 @@ mod tests {
         assert_eq!(provider_env_var("nvidia-nim"), "NVIDIA_API_KEY"); // alias
         assert_eq!(provider_env_var("build.nvidia.com"), "NVIDIA_API_KEY"); // alias
         assert_eq!(provider_env_var("astrai"), "ASTRAI_API_KEY");
+        assert_eq!(provider_env_var("trustedrouter"), "TRUSTEDROUTER_API_KEY");
     }
 
     #[test]

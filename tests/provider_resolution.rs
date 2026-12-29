@@ -307,6 +307,11 @@ fn factory_resolves_astrai_provider() {
     assert_provider_ok("astrai", Some("test-key"), None);
 }
 
+#[test]
+fn factory_resolves_trustedrouter_provider() {
+    assert_provider_ok("trustedrouter", Some("test-key"), None);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // China region providers
 // ─────────────────────────────────────────────────────────────────────────────
