@@ -4683,13 +4683,11 @@ fn print_summary(config: &Config) {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::sync::OnceLock;
     use tempfile::TempDir;
     use tokio::sync::Mutex;
 
     fn env_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
+        &crate::util::TEST_ENV_LOCK
     }
 
     struct EnvVarGuard {

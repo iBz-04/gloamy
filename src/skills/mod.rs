@@ -1279,11 +1279,6 @@ mod tests {
     use std::fs;
     use std::sync::{Mutex, OnceLock};
 
-    fn open_skills_env_lock() -> &'static Mutex<()> {
-        static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        ENV_LOCK.get_or_init(|| Mutex::new(()))
-    }
-
     fn current_dir_lock() -> &'static Mutex<()> {
         static CWD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
         CWD_LOCK.get_or_init(|| Mutex::new(()))
@@ -1806,7 +1801,7 @@ description = "Bare minimum"
 
     #[test]
     fn load_skills_with_config_reads_open_skills_dir_without_network() {
-        let _env_guard = open_skills_env_lock().lock().unwrap();
+        let _env_guard = crate::util::TEST_ENV_LOCK.blocking_lock();
         let _enabled_guard = EnvVarGuard::unset("GLOAMY_OPEN_SKILLS_ENABLED");
         let _dir_guard = EnvVarGuard::unset("GLOAMY_OPEN_SKILLS_DIR");
 

@@ -50,6 +50,11 @@ pub enum MaybeSet<T> {
     Null,
 }
 
+/// Tests run in parallel but share one process environment. Any test that sets
+/// environment variables, or depends on one being unset, holds this lock.
+#[cfg(test)]
+pub(crate) static TEST_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;

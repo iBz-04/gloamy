@@ -1,6 +1,6 @@
 # Android Setup
 
-Gloamy provides prebuilt binaries for Android devices.
+Gloamy runs on Android. There is no prebuilt Android download, so [build it from source](#building-from-source) first.
 
 ## Supported Architectures
 
@@ -19,22 +19,16 @@ Download from [F-Droid](https://f-droid.org/packages/com.termux/) (recommended) 
 
 > ⚠️ **Note:** The Play Store version is outdated and unsupported.
 
-### 2. Download Gloamy
+### 2. Copy Gloamy to the phone
+
+Check which build you need:
 
 ```bash
-# Check your architecture
 uname -m
 # aarch64 = 64-bit, armv7l/armv8l = 32-bit
-
-# Download the appropriate binary
-# For 64-bit (aarch64):
-curl -LO https://github.com/iBz-04/gloamy/releases/latest/download/gloamy-aarch64-linux-android.tar.gz
-tar xzf gloamy-aarch64-linux-android.tar.gz
-
-# For 32-bit (armv7):
-curl -LO https://github.com/iBz-04/gloamy/releases/latest/download/gloamy-armv7-linux-androideabi.tar.gz
-tar xzf gloamy-armv7-linux-androideabi.tar.gz
 ```
+
+Build that target on your computer, then copy the `gloamy` file to the phone.
 
 ### 3. Install and Run
 
@@ -94,7 +88,7 @@ chmod +x gloamy
 ```
 
 ### "not found" or linker errors
-Make sure you downloaded the correct architecture for your device.
+Make sure you built the correct architecture for your device.
 
 ### Old Android (4.x)
 Use the `armv7-linux-androideabi` build with API level 16+.

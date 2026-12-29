@@ -502,7 +502,7 @@ async fn ant_access_token() -> anyhow::Result<String> {
             .output(),
     )
     .await
-    .context("`ant auth print-credentials` timed out")?
+    .context("Anthropic credentials not set: `ant auth print-credentials` timed out")?
     .context("Anthropic credentials not set: set ANTHROPIC_API_KEY or run `ant auth login`")?;
     anyhow::ensure!(
         output.status.success(),

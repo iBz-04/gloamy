@@ -27,7 +27,7 @@ gloamy onboard --interactive
 ## Option A (Recommended): Clone + local script
 
 ```bash
-git clone https://github.com/iBz-04/gloamy.git
+git clone https://github.com/antinet-ai/gloamy.git
 cd gloamy
 ./bootstrap.sh
 ```
@@ -83,7 +83,7 @@ Notes:
 ## Option B: Remote one-liner
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/iBz-04/gloamy/main/scripts/bootstrap.sh | bash
+curl -fsSL https://raw.githubusercontent.com/antinet-ai/gloamy/main/scripts/bootstrap.sh | bash
 ```
 
 For high-security environments, prefer Option A so you can review the script before execution.
@@ -91,7 +91,7 @@ For high-security environments, prefer Option A so you can review the script bef
 Legacy compatibility:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/iBz-04/gloamy/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/antinet-ai/gloamy/main/scripts/install.sh | bash
 ```
 
 This legacy endpoint prefers forwarding to `scripts/bootstrap.sh` and falls back to legacy source install if unavailable in that revision.
@@ -118,7 +118,7 @@ workspace/config mounts remain writable inside the container.
 
 If you add `--skip-build`, bootstrap skips local image build. It first tries the local
 Docker tag (`GLOAMY_DOCKER_IMAGE`, default: `gloamy-bootstrap:local`); if missing,
-it pulls `ghcr.io/iBz-04/gloamy:latest` and tags it locally before running.
+it pulls `ghcr.io/antinet-ai/gloamy:latest` and tags it locally before running.
 
 ### Quick onboarding (non-interactive)
 
@@ -142,7 +142,7 @@ GLOAMY_API_KEY="sk-..." GLOAMY_PROVIDER="openai" ./bootstrap.sh --onboard
 
 - `--install-system-deps`
 - `--install-rust`
-- `--skip-build` (in `--docker` mode: use local image if present, otherwise pull `ghcr.io/iBz-04/gloamy:latest`)
+- `--skip-build` (in `--docker` mode: use local image if present, otherwise pull `ghcr.io/antinet-ai/gloamy:latest`)
 - `--skip-install`
 - `--provider <id>`
 

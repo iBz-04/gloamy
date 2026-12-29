@@ -182,6 +182,9 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn synthesize_speech_rejects_missing_api_key() {
+        let _env = crate::util::TEST_ENV_LOCK.lock().await;
+        // Keeps this call from taking the result another test prepared.
+        let _guard = lock_test_synthesis();
         // SAFETY: env::remove_var is unsound in multi-threaded programs;
         // current_thread runtime ensures single-threaded execution here.
         unsafe {

@@ -125,6 +125,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_missing_api_key() {
+        let _env = crate::util::TEST_ENV_LOCK.lock().await;
         // Ensure the key is absent for this test
         std::env::remove_var("GROQ_API_KEY");
 

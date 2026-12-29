@@ -424,6 +424,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn shell_does_not_leak_api_key() {
+        let _env = crate::util::TEST_ENV_LOCK.lock().await;
         let _g1 = EnvGuard::set("API_KEY", "sk-test-secret-12345");
         let _g2 = EnvGuard::set("GLOAMY_API_KEY", "sk-test-secret-67890");
 
@@ -479,6 +480,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn shell_allows_configured_env_passthrough() {
+        let _env = crate::util::TEST_ENV_LOCK.lock().await;
         let _guard = EnvGuard::set("GLOAMY_TEST_PASSTHROUGH", "db://unit-test");
         let tool = ShellTool::new(
             test_security_with_env_passthrough(&["GLOAMY_TEST_PASSTHROUGH"]),
