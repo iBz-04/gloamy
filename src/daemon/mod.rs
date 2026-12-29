@@ -208,13 +208,15 @@ async fn run_heartbeat_worker(config: Config) -> Result<()> {
         }
 
         for task in tasks {
-            let prompt = format!("[Heartbeat Task] {task}");
+            let prompt = format!(
+                "[Heartbeat Task] {task}\nIf nothing needs the user's attention, reply with exactly {HEARTBEAT_QUIET_REPLY}."
+            );
             let temp = config.default_temperature;
             match crate::agent::run(
                 config.clone(),
                 Some(prompt),
                 None,
-                None,
+                config.heartbeat.model.clone(),
                 temp,
                 vec![],
                 false,
@@ -223,17 +225,12 @@ async fn run_heartbeat_worker(config: Config) -> Result<()> {
             {
                 Ok(output) => {
                     crate::health::mark_component_ok("heartbeat");
-                    let announcement = if output.trim().is_empty() {
-                        "heartbeat task executed".to_string()
-                    } else {
-                        output
-                    };
+                    if is_quiet_heartbeat_reply(&output) {
+                        continue;
+                    }
                     if let Some((channel, target)) = &delivery {
                         if let Err(e) = crate::cron::scheduler::deliver_announcement(
-                            &config,
-                            channel,
-                            target,
-                            &announcement,
+                            &config, channel, target, &output,
                         )
                         .await
                         {
@@ -252,6 +249,15 @@ async fn run_heartbeat_worker(config: Config) -> Result<()> {
             }
         }
     }
+}
+
+/// The reply a heartbeat task gives when nothing needs the user's attention;
+/// such replies are not delivered.
+const HEARTBEAT_QUIET_REPLY: &str = "NOTHING_TO_REPORT";
+
+fn is_quiet_heartbeat_reply(output: &str) -> bool {
+    let output = output.trim();
+    output.is_empty() || output == HEARTBEAT_QUIET_REPLY
 }
 
 fn heartbeat_tasks_for_tick(
@@ -303,27 +309,6 @@ fn validate_heartbeat_channel_config(config: &Config, channel: &str) -> Result<(
                 );
             }
         }
-        "discord" => {
-            if config.channels_config.discord.is_none() {
-                anyhow::bail!(
-                    "heartbeat.target is set to discord but channels_config.discord is not configured"
-                );
-            }
-        }
-        "slack" => {
-            if config.channels_config.slack.is_none() {
-                anyhow::bail!(
-                    "heartbeat.target is set to slack but channels_config.slack is not configured"
-                );
-            }
-        }
-        "mattermost" => {
-            if config.channels_config.mattermost.is_none() {
-                anyhow::bail!(
-                    "heartbeat.target is set to mattermost but channels_config.mattermost is not configured"
-                );
-            }
-        }
         other => anyhow::bail!("unsupported heartbeat.target channel: {other}"),
     }
 
@@ -340,6 +325,14 @@ fn has_supervised_channels(config: &Config) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn quiet_heartbeat_replies_are_not_delivered() {
+        assert!(is_quiet_heartbeat_reply("  NOTHING_TO_REPORT\n"));
+        assert!(is_quiet_heartbeat_reply(""));
+        assert!(!is_quiet_heartbeat_reply("Meeting with Ali in 30 minutes"));
+    }
+
     use super::*;
     use tempfile::TempDir;
 
@@ -416,54 +409,6 @@ mod tests {
             draft_update_interval_ms: 1000,
             interrupt_on_new_message: false,
             mention_only: false,
-        });
-        assert!(has_supervised_channels(&config));
-    }
-
-    #[test]
-    fn detects_dingtalk_as_supervised_channel() {
-        let mut config = Config::default();
-        config.channels_config.dingtalk = Some(crate::config::schema::DingTalkConfig {
-            client_id: "client_id".into(),
-            client_secret: "client_secret".into(),
-            allowed_users: vec!["*".into()],
-        });
-        assert!(has_supervised_channels(&config));
-    }
-
-    #[test]
-    fn detects_mattermost_as_supervised_channel() {
-        let mut config = Config::default();
-        config.channels_config.mattermost = Some(crate::config::schema::MattermostConfig {
-            url: "https://mattermost.example.com".into(),
-            bot_token: "token".into(),
-            channel_id: Some("channel-id".into()),
-            allowed_users: vec!["*".into()],
-            thread_replies: Some(true),
-            mention_only: Some(false),
-        });
-        assert!(has_supervised_channels(&config));
-    }
-
-    #[test]
-    fn detects_qq_as_supervised_channel() {
-        let mut config = Config::default();
-        config.channels_config.qq = Some(crate::config::schema::QQConfig {
-            app_id: "app-id".into(),
-            app_secret: "app-secret".into(),
-            allowed_users: vec!["*".into()],
-        });
-        assert!(has_supervised_channels(&config));
-    }
-
-    #[test]
-    fn detects_nextcloud_talk_as_supervised_channel() {
-        let mut config = Config::default();
-        config.channels_config.nextcloud_talk = Some(crate::config::schema::NextcloudTalkConfig {
-            base_url: "https://cloud.example.com".into(),
-            app_token: "app-token".into(),
-            webhook_secret: None,
-            allowed_users: vec!["*".into()],
         });
         assert!(has_supervised_channels(&config));
     }

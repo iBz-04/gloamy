@@ -141,57 +141,21 @@ Required:
 - `src/security/` — policy, pairing, secret store
 - `src/memory/` — markdown/sqlite memory backends + embeddings/vector merge
 - `src/providers/` — model providers and resilient wrapper
-- `src/channels/` — Telegram/Discord/Slack/etc channels
+- `src/channels/` — Telegram, WhatsApp, webhook, MQTT and CLI channels
 - `src/tools/` — tool execution surface (shell, file, memory, browser)
-- `src/peripherals/` — hardware peripherals (STM32, RPi GPIO); see `docs/hardware-peripherals-design.md`
+- `src/peripherals/` — hardware peripherals (STM32, RPi GPIO); see `docs/hardware/design.md`
 - `src/runtime/` — runtime adapters (currently native)
-- `docs/` — task-oriented documentation system (hubs, unified TOC, references, operations, security proposals, multilingual guides)
+- `docs/` — documentation, one folder per topic (see 4.1)
 - `.github/` — CI, templates, automation workflows
 
-## 4.1 Documentation System Contract (Required)
+## 4.1 Documentation (Required)
 
-Treat documentation as a first-class product surface, not a post-merge artifact.
+Docs live in `docs/`, one folder per topic: `getting-started`, `reference`, `operations`, `security`, `hardware`, `sop` and `contributing`. `docs/README.md` is the home page, and each folder has its own `README.md`.
 
-Canonical entry points:
-
-- root READMEs: `README.md`, `README.zh-CN.md`, `README.ja.md`, `README.ru.md`, `README.fr.md`, `README.vi.md`
-- docs hubs: `docs/README.md`, `docs/README.zh-CN.md`, `docs/README.ja.md`, `docs/README.ru.md`, `docs/README.fr.md`, `docs/i18n/vi/README.md`
-- unified TOC: `docs/SUMMARY.md`
-
-Supported locales (current contract):
-
-- `en`, `zh-CN`, `ja`, `ru`, `fr`, `vi`
-
-Collection indexes (category navigation):
-
-- `docs/getting-started/README.md`
-- `docs/reference/README.md`
-- `docs/operations/README.md`
-- `docs/security/README.md`
-- `docs/hardware/README.md`
-- `docs/contributing/README.md`
-- `docs/project/README.md`
-
-Runtime-contract references (must track behavior changes):
-
-- `docs/commands-reference.md`
-- `docs/providers-reference.md`
-- `docs/channels-reference.md`
-- `docs/config-reference.md`
-- `docs/operations-runbook.md`
-- `docs/troubleshooting.md`
-- `docs/one-click-bootstrap.md`
-
-Required docs governance rules:
-
-- Keep README/hub top navigation and quick routes intuitive and non-duplicative.
-- Keep entry-point parity across all supported locales (`en`, `zh-CN`, `ja`, `ru`, `fr`, `vi`) when changing navigation architecture.
-- If a change touches docs IA, runtime-contract references, or user-facing wording in shared docs, perform i18n follow-through for currently supported locales in the same PR:
-  - Update locale navigation links (`README*`, `docs/README*`, `docs/SUMMARY.md`).
-  - Update localized runtime-contract docs where equivalents exist (at minimum `commands-reference`, `config-reference`, `troubleshooting` for `fr` and `vi`).
-  - For Vietnamese, treat `docs/i18n/vi/**` as canonical. Keep `docs/*.<locale>.md` compatibility shims aligned if present.
-- Keep proposal/roadmap docs explicitly labeled; avoid mixing proposal text into runtime-contract docs.
-- Keep project snapshots date-stamped and immutable once superseded by a newer date.
+- Put a new page in the folder it belongs to and link it from that folder's `README.md`. Keep `docs/` itself free of loose pages.
+- Change the docs in the same pull request as the behavior: commands, config keys, providers and channels are described in `docs/reference/`.
+- Keep proposals in `docs/security/proposals/`, apart from pages that describe what works today.
+- Do not add status reports, snapshots or summaries of finished work.
 
 ## 5) Risk Tiers by Path (Review Depth Contract)
 
@@ -217,7 +181,6 @@ When uncertain, classify as higher risk.
 5. **Document impact**
     - Update docs/PR notes for behavior, risk, side effects, and rollback.
     - If CLI/config/provider/channel behavior changed, update corresponding runtime-contract references.
-    - If docs entry points changed, keep all supported locale README/docs-hub navigation aligned (`en`, `zh-CN`, `ja`, `ru`, `fr`, `vi`).
 6. **Respect queue hygiene**
     - If stacked PR: declare `Depends on #...`.
     - If replacing old PR: declare `Supersedes #...`.
@@ -226,11 +189,11 @@ When uncertain, classify as higher risk.
 
 All contributors (human or agent) must follow the same collaboration flow:
 
-- Create and work from a non-`master` branch.
+- Create and work from a non-`main` branch.
 - Commit changes to that branch with clear, scoped commit messages.
-- Open a PR to `master`; do not push directly to `master`.
+- Open a PR to `main`; do not push directly to `main`.
 - Wait for required checks and review outcomes before merging.
-- Merge via PR controls (squash/rebase/merge as repository policy allows).
+- Merge with a merge commit titled `merge pr (#N)`.
 - Branch deletion after merge is optional; long-lived branches are allowed when intentionally maintained.
 
 ### 6.2 Worktree Workflow (Required for Multi-Track Agent Work)
@@ -291,22 +254,20 @@ Use these rules to keep the trait/factory architecture stable under growth.
 - Implement `Peripheral` in `src/peripherals/`.
 - Peripherals expose `tools()` — each tool delegates to the hardware (GPIO, sensors, etc.).
 - Register board type in config schema if needed.
-- See `docs/hardware-peripherals-design.md` for protocol and firmware notes.
+- See `docs/hardware/design.md` for protocol and firmware notes.
 
 ### 7.5 Security / Runtime / Gateway Changes
 
 - Include threat/risk notes and rollback strategy.
 - Add/update tests or validation evidence for failure modes and boundaries.
 - Keep observability useful but non-sensitive.
-- For `.github/workflows/**` changes, include Actions allowlist impact in PR notes and update `docs/actions-source-policy.md` when sources change.
+- For `.github/workflows/**` changes, include Actions allowlist impact in PR notes.
 
 ### 7.6 Docs System / README / IA Changes
 
-- Treat docs navigation as product UX: preserve clear pathing from README -> docs hub -> SUMMARY -> category index.
+- Treat docs navigation as product UX: preserve clear pathing from README -> `docs/README.md` -> the folder's `README.md`.
 - Keep top-level nav concise; avoid duplicative links across adjacent nav blocks.
 - When runtime surfaces change, update related references (`commands/providers/channels/config/runbook/troubleshooting`).
-- Keep multilingual entry-point parity for all supported locales (`en`, `zh-CN`, `ja`, `ru`, `fr`, `vi`) when nav or key wording changes.
-- When shared docs wording changes, sync corresponding localized docs for supported locales in the same PR (or explicitly document deferral and follow-up PR).
 - For docs snapshots, add new date-stamped files for new sprints rather than rewriting historical context.
 
 
@@ -335,7 +296,6 @@ Additional expectations by change type:
 
 - **Docs/template-only**:
     - run markdown lint and link-integrity checks
-    - if touching README/docs-hub/SUMMARY/collection indexes, verify EN/ZH/JA/RU navigation parity
     - if touching bootstrap docs/scripts, run `bash -n bootstrap.sh scripts/bootstrap.sh scripts/install.sh`
 - **Workflow changes**: validate YAML syntax; run workflow lint/sanity checks when available.
 - **Security/runtime/gateway/tools**: include at least one boundary/failure-mode validation.
@@ -344,9 +304,9 @@ If full checks are impractical, run the most relevant subset and document what w
 
 ## 9) Collaboration and PR Discipline
 
-- Follow `.github/pull_request_template.md` fully (including side effects / blast radius).
+- Say what changed, why, how it was tested, side effects and how to roll back.
 - Keep PR descriptions concrete: problem, change, non-goals, risk, rollback.
-- Use conventional commit titles.
+- Follow the commit and merge rules in 9.2.
 - Prefer small PRs (`size: XS/S/M`) when possible.
 - Agent-assisted PRs are welcome, **but contributors remain accountable for understanding what their code will do**.
 
@@ -366,91 +326,29 @@ Treat privacy and neutrality as merge gates, not best-effort guidelines.
 - If reproducing external incidents, redact and anonymize all payloads before committing.
 - Before push, review `git diff --cached` specifically for accidental sensitive strings and identity leakage.
 
-### 9.2 Superseded-PR Attribution (Required)
+### 9.2 Commits and Merges (Required)
 
-When a PR supersedes another contributor's PR and carries forward substantive code or design decisions, preserve authorship explicitly.
+These follow standardnet, the engineering standard of Antinet projects.
 
-- In the integrating commit message, add one `Co-authored-by: Name <email>` trailer per superseded contributor whose work is materially incorporated.
-- Use a GitHub-recognized email (`<login@users.noreply.github.com>` or the contributor's verified commit email) so attribution is rendered correctly.
-- Keep trailers on their own lines after a blank line at commit-message end; never encode them as escaped `\\n` text.
-- In the PR body, list superseded PR links and briefly state what was incorporated from each.
-- If no actual code/design was incorporated (only inspiration), do not use `Co-authored-by`; give credit in PR notes instead.
-
-### 9.3 Superseded-PR PR Template (Recommended)
-
-When superseding multiple PRs, use a consistent title/body structure to reduce reviewer ambiguity.
-
-- Recommended title format: `feat(<scope>): unify and supersede #<pr_a>, #<pr_b> [and #<pr_n>]`
-- If this is docs/chore/meta only, keep the same supersede suffix and use the appropriate conventional-commit type.
-- In the PR body, include the following template (fill placeholders, remove non-applicable lines):
-
-```md
-## Supersedes
-- #<pr_a> by @<author_a>
-- #<pr_b> by @<author_b>
-- #<pr_n> by @<author_n>
-
-## Integrated Scope
-- From #<pr_a>: <what was materially incorporated>
-- From #<pr_b>: <what was materially incorporated>
-- From #<pr_n>: <what was materially incorporated>
-
-## Attribution
-- Co-authored-by trailers added for materially incorporated contributors: Yes/No
-- If No, explain why (for example: no direct code/design carry-over)
-
-## Non-goals
-- <explicitly list what was not carried over>
-
-## Risk and Rollback
-- Risk: <summary>
-- Rollback: <revert commit/PR strategy>
-```
-
-### 9.4 Superseded-PR Commit Template (Recommended)
-
-When a commit unifies or supersedes prior PR work, use a deterministic commit message layout so attribution is machine-parsed and reviewer-friendly.
-
-- Keep one blank line between message sections, and exactly one blank line before trailer lines.
-- Keep each trailer on its own line; do not wrap, indent, or encode as escaped `\n` text.
-- Add one `Co-authored-by` trailer per materially incorporated contributor, using GitHub-recognized email.
-- If no direct code/design is carried over, omit `Co-authored-by` and explain attribution in the PR body instead.
-
-```text
-feat(<scope>): unify and supersede #<pr_a>, #<pr_b> [and #<pr_n>]
-
-<one-paragraph summary of integrated outcome>
-
-Supersedes:
-- #<pr_a> by @<author_a>
-- #<pr_b> by @<author_b>
-- #<pr_n> by @<author_n>
-
-Integrated scope:
-- <subsystem_or_feature_a>: from #<pr_x>
-- <subsystem_or_feature_b>: from #<pr_y>
-
-Co-authored-by: <Name A> <login_a@users.noreply.github.com>
-Co-authored-by: <Name B> <login_b@users.noreply.github.com>
-```
+- Start every commit message with one of four tags and two or three words: `add:` (new code), `enhance:` (better existing code), `fix:` (a corrected bug), `remove:` (deleted code). Example: `fix: pairing timeout`. A body may follow after a blank line.
+- Keep one logical change per commit, and make it build and pass its tests on its own. Put formatting in its own commit.
+- Credit nobody and nothing in commits or pull requests: no `Co-authored-by` or similar trailers, no "generated with" lines.
+- Merge with a merge commit titled exactly `merge pr (#N)`. Do not squash or rebase.
+- Document behavior, commands and config keys in the same pull request that changes them.
 
 Reference docs:
 
-- `CONTRIBUTING.md`
 - `docs/README.md`
-- `docs/SUMMARY.md`
-- `docs/docs-inventory.md`
-- `docs/commands-reference.md`
-- `docs/providers-reference.md`
-- `docs/channels-reference.md`
-- `docs/config-reference.md`
-- `docs/operations-runbook.md`
-- `docs/troubleshooting.md`
-- `docs/one-click-bootstrap.md`
-- `docs/pr-workflow.md`
-- `docs/reviewer-playbook.md`
-- `docs/ci-map.md`
-- `docs/actions-source-policy.md`
+- `docs/reference/commands.md`
+- `docs/reference/providers.md`
+- `docs/reference/channels.md`
+- `docs/reference/config.md`
+- `docs/operations/runbook.md`
+- `docs/operations/troubleshooting.md`
+- `docs/getting-started/install.md`
+- `docs/contributing/pr-workflow.md`
+- `docs/contributing/reviewer-playbook.md`
+- `docs/contributing/ci-map.md`
 
 ## 10) Anti-Patterns (Do Not)
 

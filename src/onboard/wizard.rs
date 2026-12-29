@@ -1,12 +1,8 @@
-use crate::config::schema::{
-    default_nostr_relays, DingTalkConfig, IrcConfig, LarkReceiveMode, LinqConfig,
-    NextcloudTalkConfig, NostrConfig, QQConfig, SignalConfig, StreamMode, WhatsAppConfig,
-};
+use crate::config::schema::{StreamMode, WhatsAppConfig};
 use crate::config::{
     AutonomyConfig, BrowserConfig, ChannelsConfig, ComposioConfig, Config, DelegateAgentConfig,
-    DiscordConfig, HeartbeatConfig, IMessageConfig, LarkConfig, MatrixConfig, MemoryConfig,
-    ObservabilityConfig, OneConfig, RuntimeConfig, SecretsConfig, SlackConfig, StorageConfig,
-    TelegramConfig, WebhookConfig,
+    HeartbeatConfig, MemoryConfig, ObservabilityConfig, OneConfig, RuntimeConfig, SecretsConfig,
+    StorageConfig, TelegramConfig, WebhookConfig,
 };
 use crate::hardware::{self, HardwareConfig};
 use crate::memory::{
@@ -171,7 +167,7 @@ pub async fn run_wizard(force: bool) -> Result<Config> {
     println!();
 
     // ── Build config ──
-    // Defaults: SQLite memory, supervised autonomy, workspace-scoped, native runtime
+    // Defaults: SQLite memory, full autonomy, native runtime
     let config = Config {
         workspace_dir: workspace_dir.clone(),
         config_path: config_path.clone(),
@@ -618,7 +614,7 @@ async fn run_quick_setup_with_home(
     println!(
         "  {} Security:   {}",
         style("✓").green().bold(),
-        style("Supervised (workspace-scoped)").green()
+        style("full autonomy in your home folder (change with [autonomy] level)").yellow()
     );
     println!(
         "  {} Memory:     {} (auto-save: {})",
@@ -723,6 +719,7 @@ fn allows_unauthenticated_model_fetch(provider_name: &str) -> bool {
         canonical_provider_name(provider_name),
         "openrouter"
             | "ollama"
+            | "anet"
             | "llamacpp"
             | "sglang"
             | "vllm"
@@ -765,6 +762,7 @@ fn default_model_for_provider(provider: &str) -> String {
         "qwen" => "qwen-plus".into(),
         "qwen-code" => "qwen3-coder-plus".into(),
         "ollama" => "llama3.2".into(),
+        "anet" => "qwen3-4b".into(),
         "llamacpp" => "ggml-org/gpt-oss-20b-GGUF".into(),
         "sglang" | "vllm" | "osaurus" => "default".into(),
         "gemini" => "gemini-2.5-pro".into(),
@@ -1131,6 +1129,10 @@ fn curated_models_for_provider(provider_name: &str) -> Vec<(String, String)> {
             ("codellama".to_string(), "Code Llama".to_string()),
             ("phi3".to_string(), "Phi-3 (small, fast)".to_string()),
         ],
+        "anet" => vec![(
+            "qwen3-4b".to_string(),
+            "Qwen3 4B (anet pull qwen3:4b)".to_string(),
+        )],
         "llamacpp" => vec![
             (
                 "ggml-org/gpt-oss-20b-GGUF".to_string(),
@@ -1232,6 +1234,7 @@ fn supports_live_model_fetch(provider_name: &str) -> bool {
             | "together-ai"
             | "gemini"
             | "ollama"
+            | "anet"
             | "llamacpp"
             | "sglang"
             | "vllm"
@@ -1277,6 +1280,7 @@ fn models_endpoint_for_provider(provider_name: &str) -> Option<&'static str> {
             "trustedrouter" => {
                 Some("https://api.trustedrouter.com/v1/models?output_modalities=text&view=compact")
             }
+            "anet" => Some("http://127.0.0.1:11434/v1/models"),
             "llamacpp" => Some("http://localhost:8080/v1/models"),
             "sglang" => Some("http://localhost:30000/v1/models"),
             "vllm" => Some("http://localhost:8000/v1/models"),
@@ -1526,7 +1530,7 @@ fn resolve_live_models_endpoint(
 
     if matches!(
         canonical_provider_name(provider_name),
-        "llamacpp" | "sglang" | "vllm" | "osaurus"
+        "anet" | "llamacpp" | "sglang" | "vllm" | "osaurus"
     ) {
         if let Some(url) = provider_api_url
             .map(str::trim)
@@ -2453,6 +2457,22 @@ async fn setup_provider(workspace_dir: &Path) -> Result<(String, String, String,
             print_bullet("Using local Ollama at http://localhost:11434 (no API key needed).");
             String::new()
         }
+    } else if provider_name == "anet" {
+        let raw_url: String = Input::new()
+            .with_prompt("  anet endpoint URL")
+            .default("http://127.0.0.1:11434/v1".into())
+            .interact_text()?;
+
+        let normalized_url = raw_url.trim().trim_end_matches('/').to_string();
+        if normalized_url.is_empty() {
+            anyhow::bail!("anet endpoint URL cannot be empty.");
+        }
+        print_bullet(&format!(
+            "Using anet at {} (a personal site needs no API key).",
+            style(&normalized_url).cyan()
+        ));
+        provider_api_url = Some(normalized_url);
+        String::new()
     } else if matches!(provider_name, "llamacpp" | "llama.cpp") {
         let raw_url: String = Input::new()
             .with_prompt("  llama.cpp server endpoint URL")
@@ -2977,6 +2997,7 @@ async fn setup_provider(workspace_dir: &Path) -> Result<(String, String, String,
 
 fn local_provider_choices() -> Vec<(&'static str, &'static str)> {
     vec![
+        ("anet", "anet — local inference engine for agents"),
         ("ollama", "Ollama — local models (Llama, Mistral, Phi)"),
         (
             "llamacpp",
@@ -3005,6 +3026,7 @@ fn provider_env_var(name: &str) -> &'static str {
         "anthropic" => "ANTHROPIC_API_KEY",
         "openai-codex" | "openai" => "OPENAI_API_KEY",
         "ollama" => "OLLAMA_API_KEY",
+        "anet" => "ANET_API_KEY",
         "llamacpp" => "LLAMACPP_API_KEY",
         "sglang" => "SGLANG_API_KEY",
         "vllm" => "VLLM_API_KEY",
@@ -3042,7 +3064,7 @@ fn provider_env_var(name: &str) -> &'static str {
 fn provider_supports_keyless_local_usage(provider_name: &str) -> bool {
     matches!(
         canonical_provider_name(provider_name),
-        "ollama" | "llamacpp" | "sglang" | "vllm" | "osaurus"
+        "ollama" | "anet" | "llamacpp" | "sglang" | "vllm" | "osaurus"
     )
 }
 
@@ -3506,41 +3528,15 @@ fn setup_memory() -> Result<MemoryConfig> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChannelMenuChoice {
     Telegram,
-    Discord,
-    Slack,
-    IMessage,
-    Matrix,
-    Signal,
     WhatsApp,
-    Linq,
-    Irc,
     Webhook,
-    NextcloudTalk,
-    DingTalk,
-    QqOfficial,
-    Lark,
-    Feishu,
-    Nostr,
     Done,
 }
 
 const CHANNEL_MENU_CHOICES: &[ChannelMenuChoice] = &[
     ChannelMenuChoice::Telegram,
-    ChannelMenuChoice::Discord,
-    ChannelMenuChoice::Slack,
-    ChannelMenuChoice::IMessage,
-    ChannelMenuChoice::Matrix,
-    ChannelMenuChoice::Signal,
     ChannelMenuChoice::WhatsApp,
-    ChannelMenuChoice::Linq,
-    ChannelMenuChoice::Irc,
     ChannelMenuChoice::Webhook,
-    ChannelMenuChoice::NextcloudTalk,
-    ChannelMenuChoice::DingTalk,
-    ChannelMenuChoice::QqOfficial,
-    ChannelMenuChoice::Lark,
-    ChannelMenuChoice::Feishu,
-    ChannelMenuChoice::Nostr,
     ChannelMenuChoice::Done,
 ];
 
@@ -3569,46 +3565,6 @@ fn setup_channels() -> Result<ChannelsConfig> {
                         "— connect your bot"
                     }
                 ),
-                ChannelMenuChoice::Discord => format!(
-                    "Discord    {}",
-                    if config.discord.is_some() {
-                        "✅ connected"
-                    } else {
-                        "— connect your bot"
-                    }
-                ),
-                ChannelMenuChoice::Slack => format!(
-                    "Slack      {}",
-                    if config.slack.is_some() {
-                        "✅ connected"
-                    } else {
-                        "— connect your bot"
-                    }
-                ),
-                ChannelMenuChoice::IMessage => format!(
-                    "iMessage   {}",
-                    if config.imessage.is_some() {
-                        "✅ configured"
-                    } else {
-                        "— macOS only"
-                    }
-                ),
-                ChannelMenuChoice::Matrix => format!(
-                    "Matrix     {}",
-                    if config.matrix.is_some() {
-                        "✅ connected"
-                    } else {
-                        "— self-hosted chat"
-                    }
-                ),
-                ChannelMenuChoice::Signal => format!(
-                    "Signal     {}",
-                    if config.signal.is_some() {
-                        "✅ connected"
-                    } else {
-                        "— signal-cli daemon bridge"
-                    }
-                ),
                 ChannelMenuChoice::WhatsApp => format!(
                     "WhatsApp   {}",
                     if config.whatsapp.is_some() {
@@ -3617,78 +3573,12 @@ fn setup_channels() -> Result<ChannelsConfig> {
                         "— Business Cloud API"
                     }
                 ),
-                ChannelMenuChoice::Linq => format!(
-                    "Linq       {}",
-                    if config.linq.is_some() {
-                        "✅ connected"
-                    } else {
-                        "— iMessage/RCS/SMS via Linq API"
-                    }
-                ),
-                ChannelMenuChoice::Irc => format!(
-                    "IRC        {}",
-                    if config.irc.is_some() {
-                        "✅ configured"
-                    } else {
-                        "— IRC over TLS"
-                    }
-                ),
                 ChannelMenuChoice::Webhook => format!(
                     "Webhook    {}",
                     if config.webhook.is_some() {
                         "✅ configured"
                     } else {
                         "— HTTP endpoint"
-                    }
-                ),
-                ChannelMenuChoice::NextcloudTalk => format!(
-                    "Nextcloud  {}",
-                    if config.nextcloud_talk.is_some() {
-                        "✅ connected"
-                    } else {
-                        "— Talk webhook + OCS API"
-                    }
-                ),
-                ChannelMenuChoice::DingTalk => format!(
-                    "DingTalk   {}",
-                    if config.dingtalk.is_some() {
-                        "✅ connected"
-                    } else {
-                        "— DingTalk Stream Mode"
-                    }
-                ),
-                ChannelMenuChoice::QqOfficial => format!(
-                    "QQ Official {}",
-                    if config.qq.is_some() {
-                        "✅ connected"
-                    } else {
-                        "— Tencent QQ Bot"
-                    }
-                ),
-                ChannelMenuChoice::Lark => format!(
-                    "Lark       {}",
-                    if config.lark.as_ref().is_some_and(|cfg| !cfg.use_feishu) {
-                        "✅ connected"
-                    } else {
-                        "— Lark Bot"
-                    }
-                ),
-                ChannelMenuChoice::Feishu => format!(
-                    "Feishu     {}",
-                    if config.feishu.is_some()
-                        || config.lark.as_ref().is_some_and(|cfg| cfg.use_feishu)
-                    {
-                        "✅ connected"
-                    } else {
-                        "— Feishu Bot"
-                    }
-                ),
-                ChannelMenuChoice::Nostr => format!(
-                    "Nostr {}",
-                    if config.nostr.is_some() {
-                        "✅ connected"
-                    } else {
-                        "     — Nostr DMs"
                     }
                 ),
                 ChannelMenuChoice::Done => "Done — finish setup".to_string(),
@@ -3804,484 +3694,6 @@ fn setup_channels() -> Result<ChannelsConfig> {
                     interrupt_on_new_message: false,
                     mention_only: false,
                 });
-            }
-            ChannelMenuChoice::Discord => {
-                // ── Discord ──
-                println!();
-                println!(
-                    "  {} {}",
-                    style("Discord Setup").white().bold(),
-                    style("— talk to Gloamy from Discord").dim()
-                );
-                print_bullet("1. Go to https://discord.com/developers/applications");
-                print_bullet("2. Create a New Application → Bot → Copy token");
-                print_bullet("3. Enable MESSAGE CONTENT intent under Bot settings");
-                print_bullet("4. Invite bot to your server with messages permission");
-                println!();
-
-                let token: String = Input::new().with_prompt("  Bot token").interact_text()?;
-
-                if token.trim().is_empty() {
-                    println!("  {} Skipped", style("→").dim());
-                    continue;
-                }
-
-                // Test connection (run entirely in separate thread — Response must be used/dropped there)
-                print!("  {} Testing connection... ", style("⏳").dim());
-                let token_clone = token.clone();
-                let thread_result = std::thread::spawn(move || {
-                    let client = reqwest::blocking::Client::new();
-                    let resp = client
-                        .get("https://discord.com/api/v10/users/@me")
-                        .header("Authorization", format!("Bot {token_clone}"))
-                        .send()?;
-                    let ok = resp.status().is_success();
-                    let data: serde_json::Value = resp.json().unwrap_or_default();
-                    let bot_name = data
-                        .get("username")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("unknown")
-                        .to_string();
-                    Ok::<_, reqwest::Error>((ok, bot_name))
-                })
-                .join();
-                match thread_result {
-                    Ok(Ok((true, bot_name))) => {
-                        println!(
-                            "\r  {} Connected as {bot_name}        ",
-                            style("✅").green().bold()
-                        );
-                    }
-                    _ => {
-                        println!(
-                            "\r  {} Connection failed — check your token and try again",
-                            style("❌").red().bold()
-                        );
-                        continue;
-                    }
-                }
-
-                let guild: String = Input::new()
-                    .with_prompt("  Server (guild) ID (optional, Enter to skip)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                print_bullet("Allowlist your own Discord user ID first (recommended).");
-                print_bullet(
-                    "Get it in Discord: Settings -> Advanced -> Developer Mode (ON), then right-click your profile -> Copy User ID.",
-                );
-                print_bullet("Use '*' only for temporary open testing.");
-
-                let allowed_users_str: String = Input::new()
-                    .with_prompt(
-                        "  Allowed Discord user IDs (comma-separated, recommended: your own ID, '*' for all)",
-                    )
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let allowed_users = if allowed_users_str.trim().is_empty() {
-                    vec![]
-                } else {
-                    allowed_users_str
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect()
-                };
-
-                if allowed_users.is_empty() {
-                    println!(
-                        "  {} No users allowlisted — Discord inbound messages will be denied until you add IDs or '*'.",
-                        style("⚠").yellow().bold()
-                    );
-                }
-
-                config.discord = Some(DiscordConfig {
-                    bot_token: token,
-                    guild_id: if guild.is_empty() { None } else { Some(guild) },
-                    allowed_users,
-                    listen_to_bots: false,
-                    mention_only: false,
-                });
-            }
-            ChannelMenuChoice::Slack => {
-                // ── Slack ──
-                println!();
-                println!(
-                    "  {} {}",
-                    style("Slack Setup").white().bold(),
-                    style("— talk to Gloamy from Slack").dim()
-                );
-                print_bullet("1. Go to https://api.slack.com/apps → Create New App");
-                print_bullet("2. Add Bot Token Scopes: chat:write, channels:history");
-                print_bullet("3. Install to workspace and copy the Bot Token");
-                println!();
-
-                let token: String = Input::new()
-                    .with_prompt("  Bot token (xoxb-...)")
-                    .interact_text()?;
-
-                if token.trim().is_empty() {
-                    println!("  {} Skipped", style("→").dim());
-                    continue;
-                }
-
-                // Test connection (run entirely in separate thread — Response must be used/dropped there)
-                print!("  {} Testing connection... ", style("⏳").dim());
-                let token_clone = token.clone();
-                let thread_result = std::thread::spawn(move || {
-                    let client = reqwest::blocking::Client::new();
-                    let resp = client
-                        .get("https://slack.com/api/auth.test")
-                        .bearer_auth(&token_clone)
-                        .send()?;
-                    let ok = resp.status().is_success();
-                    let data: serde_json::Value = resp.json().unwrap_or_default();
-                    let api_ok = data
-                        .get("ok")
-                        .and_then(serde_json::Value::as_bool)
-                        .unwrap_or(false);
-                    let team = data
-                        .get("team")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("unknown")
-                        .to_string();
-                    let err = data
-                        .get("error")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("unknown error")
-                        .to_string();
-                    Ok::<_, reqwest::Error>((ok, api_ok, team, err))
-                })
-                .join();
-                match thread_result {
-                    Ok(Ok((true, true, team, _))) => {
-                        println!(
-                            "\r  {} Connected to workspace: {team}        ",
-                            style("✅").green().bold()
-                        );
-                    }
-                    Ok(Ok((true, false, _, err))) => {
-                        println!("\r  {} Slack error: {err}", style("❌").red().bold());
-                        continue;
-                    }
-                    _ => {
-                        println!(
-                            "\r  {} Connection failed — check your token",
-                            style("❌").red().bold()
-                        );
-                        continue;
-                    }
-                }
-
-                let app_token: String = Input::new()
-                    .with_prompt("  App token (xapp-..., optional, Enter to skip)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let channel: String = Input::new()
-                    .with_prompt(
-                        "  Default channel ID (optional, Enter to skip for all accessible channels; '*' also means all)",
-                    )
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                print_bullet("Allowlist your own Slack member ID first (recommended).");
-                print_bullet(
-                    "Member IDs usually start with 'U' (open your Slack profile -> More -> Copy member ID).",
-                );
-                print_bullet("Use '*' only for temporary open testing.");
-
-                let allowed_users_str: String = Input::new()
-                    .with_prompt(
-                        "  Allowed Slack user IDs (comma-separated, recommended: your own member ID, '*' for all)",
-                    )
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let allowed_users = if allowed_users_str.trim().is_empty() {
-                    vec![]
-                } else {
-                    allowed_users_str
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect()
-                };
-
-                if allowed_users.is_empty() {
-                    println!(
-                        "  {} No users allowlisted — Slack inbound messages will be denied until you add IDs or '*'.",
-                        style("⚠").yellow().bold()
-                    );
-                }
-
-                config.slack = Some(SlackConfig {
-                    bot_token: token,
-                    app_token: if app_token.is_empty() {
-                        None
-                    } else {
-                        Some(app_token)
-                    },
-                    channel_id: if channel.is_empty() {
-                        None
-                    } else {
-                        Some(channel)
-                    },
-                    allowed_users,
-                });
-            }
-            ChannelMenuChoice::IMessage => {
-                // ── iMessage ──
-                println!();
-                println!(
-                    "  {} {}",
-                    style("iMessage Setup").white().bold(),
-                    style("— macOS only, reads from Messages.app").dim()
-                );
-
-                if !cfg!(target_os = "macos") {
-                    println!(
-                        "  {} iMessage is only available on macOS.",
-                        style("⚠").yellow().bold()
-                    );
-                    continue;
-                }
-
-                print_bullet("Gloamy reads your iMessage database and replies via AppleScript.");
-                print_bullet(
-                    "You need to grant Full Disk Access to your terminal in System Settings.",
-                );
-                println!();
-
-                let contacts_str: String = Input::new()
-                    .with_prompt("  Allowed contacts (comma-separated phone/email, or * for all)")
-                    .default("*".into())
-                    .interact_text()?;
-
-                let allowed_contacts = if contacts_str.trim() == "*" {
-                    vec!["*".into()]
-                } else {
-                    contacts_str
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .collect()
-                };
-
-                config.imessage = Some(IMessageConfig { allowed_contacts });
-                println!(
-                    "  {} iMessage configured (contacts: {})",
-                    style("✅").green().bold(),
-                    style(&contacts_str).cyan()
-                );
-            }
-            ChannelMenuChoice::Matrix => {
-                // ── Matrix ──
-                println!();
-                println!(
-                    "  {} {}",
-                    style("Matrix Setup").white().bold(),
-                    style("— self-hosted, federated chat").dim()
-                );
-                print_bullet("You need a Matrix account and an access token.");
-                print_bullet("Get a token via Element → Settings → Help & About → Access Token.");
-                println!();
-
-                let homeserver: String = Input::new()
-                    .with_prompt("  Homeserver URL (e.g. https://matrix.org)")
-                    .interact_text()?;
-
-                if homeserver.trim().is_empty() {
-                    println!("  {} Skipped", style("→").dim());
-                    continue;
-                }
-
-                let access_token: String =
-                    Input::new().with_prompt("  Access token").interact_text()?;
-
-                if access_token.trim().is_empty() {
-                    println!("  {} Skipped — token required", style("→").dim());
-                    continue;
-                }
-
-                // Test connection (run entirely in separate thread — Response must be used/dropped there)
-                let hs = homeserver.trim_end_matches('/');
-                print!("  {} Testing connection... ", style("⏳").dim());
-                let hs_owned = hs.to_string();
-                let access_token_clone = access_token.clone();
-                let thread_result = std::thread::spawn(move || {
-                    let client = reqwest::blocking::Client::new();
-                    let resp = client
-                        .get(format!("{hs_owned}/_matrix/client/v3/account/whoami"))
-                        .header("Authorization", format!("Bearer {access_token_clone}"))
-                        .send()?;
-                    let ok = resp.status().is_success();
-
-                    if !ok {
-                        return Ok::<_, reqwest::Error>((false, None, None));
-                    }
-
-                    let payload: Value = match resp.json() {
-                        Ok(payload) => payload,
-                        Err(_) => Value::Null,
-                    };
-                    let user_id = payload
-                        .get("user_id")
-                        .and_then(|value| value.as_str())
-                        .map(|value| value.to_string());
-                    let device_id = payload
-                        .get("device_id")
-                        .and_then(|value| value.as_str())
-                        .map(|value| value.to_string());
-
-                    Ok::<_, reqwest::Error>((true, user_id, device_id))
-                })
-                .join();
-
-                let (detected_user_id, detected_device_id) = match thread_result {
-                    Ok(Ok((true, user_id, device_id))) => {
-                        println!(
-                            "\r  {} Connection verified        ",
-                            style("✅").green().bold()
-                        );
-
-                        if device_id.is_none() {
-                            println!(
-                                "  {} Homeserver did not return device_id from whoami. If E2EE decryption fails, set channels.matrix.device_id manually in config.toml.",
-                                style("⚠️").yellow().bold()
-                            );
-                        }
-
-                        (user_id, device_id)
-                    }
-                    _ => {
-                        println!(
-                            "\r  {} Connection failed — check homeserver URL and token",
-                            style("❌").red().bold()
-                        );
-                        continue;
-                    }
-                };
-
-                let room_id: String = Input::new()
-                    .with_prompt("  Room ID (e.g. !abc123:matrix.org)")
-                    .interact_text()?;
-
-                let users_str: String = Input::new()
-                    .with_prompt("  Allowed users (comma-separated @user:server, or * for all)")
-                    .default("*".into())
-                    .interact_text()?;
-
-                let allowed_users = if users_str.trim() == "*" {
-                    vec!["*".into()]
-                } else {
-                    users_str.split(',').map(|s| s.trim().to_string()).collect()
-                };
-
-                config.matrix = Some(MatrixConfig {
-                    homeserver: homeserver.trim_end_matches('/').to_string(),
-                    access_token,
-                    user_id: detected_user_id,
-                    device_id: detected_device_id,
-                    room_id,
-                    allowed_users,
-                });
-            }
-            ChannelMenuChoice::Signal => {
-                // ── Signal ──
-                println!();
-                println!(
-                    "  {} {}",
-                    style("Signal Setup").white().bold(),
-                    style("— signal-cli daemon bridge").dim()
-                );
-                print_bullet("1. Run signal-cli daemon with HTTP enabled (default port 8686).");
-                print_bullet("2. Ensure your Signal account is registered in signal-cli.");
-                print_bullet("3. Optionally scope to DMs only or to a specific group.");
-                println!();
-
-                let http_url: String = Input::new()
-                    .with_prompt("  signal-cli HTTP URL")
-                    .default("http://127.0.0.1:8686".into())
-                    .interact_text()?;
-
-                if http_url.trim().is_empty() {
-                    println!("  {} Skipped — HTTP URL required", style("→").dim());
-                    continue;
-                }
-
-                let account: String = Input::new()
-                    .with_prompt("  Account number (E.164, e.g. +1234567890)")
-                    .interact_text()?;
-
-                if account.trim().is_empty() {
-                    println!("  {} Skipped — account number required", style("→").dim());
-                    continue;
-                }
-
-                let scope_options = [
-                    "All messages (DMs + groups)",
-                    "DM only",
-                    "Specific group ID",
-                ];
-                let scope_choice = Select::new()
-                    .with_prompt("  Message scope")
-                    .items(scope_options)
-                    .default(0)
-                    .interact()?;
-
-                let group_id = match scope_choice {
-                    1 => Some("dm".to_string()),
-                    2 => {
-                        let group_input: String =
-                            Input::new().with_prompt("  Group ID").interact_text()?;
-                        let group_input = group_input.trim().to_string();
-                        if group_input.is_empty() {
-                            println!("  {} Skipped — group ID required", style("→").dim());
-                            continue;
-                        }
-                        Some(group_input)
-                    }
-                    _ => None,
-                };
-
-                let allowed_from_raw: String = Input::new()
-                    .with_prompt(
-                        "  Allowed sender numbers (comma-separated +1234567890, or * for all)",
-                    )
-                    .default("*".into())
-                    .interact_text()?;
-
-                let allowed_from = if allowed_from_raw.trim() == "*" {
-                    vec!["*".into()]
-                } else {
-                    allowed_from_raw
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect()
-                };
-
-                let ignore_attachments = Confirm::new()
-                    .with_prompt("  Ignore attachment-only messages?")
-                    .default(false)
-                    .interact()?;
-
-                let ignore_stories = Confirm::new()
-                    .with_prompt("  Ignore incoming stories?")
-                    .default(true)
-                    .interact()?;
-
-                config.signal = Some(SignalConfig {
-                    http_url: http_url.trim_end_matches('/').to_string(),
-                    account: account.trim().to_string(),
-                    group_id,
-                    allowed_from,
-                    ignore_attachments,
-                    ignore_stories,
-                });
-
-                println!("  {} Signal configured", style("✅").green().bold());
             }
             ChannelMenuChoice::WhatsApp => {
                 // ── WhatsApp ──
@@ -4491,237 +3903,6 @@ fn setup_channels() -> Result<ChannelsConfig> {
                     allowed_numbers,
                 });
             }
-            ChannelMenuChoice::Linq => {
-                // ── Linq ──
-                println!();
-                println!(
-                    "  {} {}",
-                    style("Linq Setup").white().bold(),
-                    style("— iMessage/RCS/SMS via Linq API").dim()
-                );
-                print_bullet("1. Sign up at linqapp.com and get your Partner API token");
-                print_bullet("2. Note your Linq phone number (E.164 format)");
-                print_bullet("3. Configure webhook URL to: https://your-domain/linq");
-                println!();
-
-                let api_token: String = Input::new()
-                    .with_prompt("  API token (Linq Partner API token)")
-                    .interact_text()?;
-
-                if api_token.trim().is_empty() {
-                    println!("  {} Skipped", style("→").dim());
-                    continue;
-                }
-
-                let from_phone: String = Input::new()
-                    .with_prompt("  From phone number (E.164 format, e.g. +12223334444)")
-                    .interact_text()?;
-
-                if from_phone.trim().is_empty() {
-                    println!("  {} Skipped — phone number required", style("→").dim());
-                    continue;
-                }
-
-                // Test connection
-                print!("  {} Testing connection... ", style("⏳").dim());
-                let api_token_clone = api_token.clone();
-                let thread_result = std::thread::spawn(move || {
-                    let client = reqwest::blocking::Client::new();
-                    let url = "https://api.linqapp.com/api/partner/v3/phonenumbers";
-                    let resp = client
-                        .get(url)
-                        .header(
-                            "Authorization",
-                            format!("Bearer {}", api_token_clone.trim()),
-                        )
-                        .send()?;
-                    Ok::<_, reqwest::Error>(resp.status().is_success())
-                })
-                .join();
-                match thread_result {
-                    Ok(Ok(true)) => {
-                        println!(
-                            "\r  {} Connected to Linq API              ",
-                            style("✅").green().bold()
-                        );
-                    }
-                    _ => {
-                        println!(
-                            "\r  {} Connection failed — check API token",
-                            style("❌").red().bold()
-                        );
-                        continue;
-                    }
-                }
-
-                let users_str: String = Input::new()
-                    .with_prompt(
-                        "  Allowed sender numbers (comma-separated +1234567890, or * for all)",
-                    )
-                    .default("*".into())
-                    .interact_text()?;
-
-                let allowed_senders = if users_str.trim() == "*" {
-                    vec!["*".into()]
-                } else {
-                    users_str.split(',').map(|s| s.trim().to_string()).collect()
-                };
-
-                let signing_secret: String = Input::new()
-                    .with_prompt("  Webhook signing secret (optional, press Enter to skip)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                config.linq = Some(LinqConfig {
-                    api_token: api_token.trim().to_string(),
-                    from_phone: from_phone.trim().to_string(),
-                    signing_secret: if signing_secret.trim().is_empty() {
-                        None
-                    } else {
-                        Some(signing_secret.trim().to_string())
-                    },
-                    allowed_senders,
-                });
-            }
-            ChannelMenuChoice::Irc => {
-                // ── IRC ──
-                println!();
-                println!(
-                    "  {} {}",
-                    style("IRC Setup").white().bold(),
-                    style("— IRC over TLS").dim()
-                );
-                print_bullet("IRC connects over TLS to any IRC server");
-                print_bullet("Supports SASL PLAIN and NickServ authentication");
-                println!();
-
-                let server: String = Input::new()
-                    .with_prompt("  IRC server (hostname)")
-                    .interact_text()?;
-
-                if server.trim().is_empty() {
-                    println!("  {} Skipped", style("→").dim());
-                    continue;
-                }
-
-                let port_str: String = Input::new()
-                    .with_prompt("  Port")
-                    .default("6697".into())
-                    .interact_text()?;
-
-                let port: u16 = match port_str.trim().parse() {
-                    Ok(p) => p,
-                    Err(_) => {
-                        println!("  {} Invalid port, using 6697", style("→").dim());
-                        6697
-                    }
-                };
-
-                let nickname: String =
-                    Input::new().with_prompt("  Bot nickname").interact_text()?;
-
-                if nickname.trim().is_empty() {
-                    println!("  {} Skipped — nickname required", style("→").dim());
-                    continue;
-                }
-
-                let channels_str: String = Input::new()
-                    .with_prompt("  Channels to join (comma-separated: #channel1,#channel2)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let channels = if channels_str.trim().is_empty() {
-                    vec![]
-                } else {
-                    channels_str
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect()
-                };
-
-                print_bullet(
-                    "Allowlist nicknames that can interact with the bot (case-insensitive).",
-                );
-                print_bullet("Use '*' to allow anyone (not recommended for production).");
-
-                let users_str: String = Input::new()
-                    .with_prompt("  Allowed nicknames (comma-separated, or * for all)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let allowed_users = if users_str.trim() == "*" {
-                    vec!["*".into()]
-                } else {
-                    users_str
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect()
-                };
-
-                if allowed_users.is_empty() {
-                    print_bullet(
-                        "⚠️  Empty allowlist — only you can interact. Add nicknames above.",
-                    );
-                }
-
-                println!();
-                print_bullet("Optional authentication (press Enter to skip each):");
-
-                let server_password: String = Input::new()
-                    .with_prompt("  Server password (for bouncers like ZNC, leave empty if none)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let nickserv_password: String = Input::new()
-                    .with_prompt("  NickServ password (leave empty if none)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let sasl_password: String = Input::new()
-                    .with_prompt("  SASL PLAIN password (leave empty if none)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let verify_tls: bool = Confirm::new()
-                    .with_prompt("  Verify TLS certificate?")
-                    .default(true)
-                    .interact()?;
-
-                println!(
-                    "  {} IRC configured as {}@{}:{}",
-                    style("✅").green().bold(),
-                    style(&nickname).cyan(),
-                    style(&server).cyan(),
-                    style(port).cyan()
-                );
-
-                config.irc = Some(IrcConfig {
-                    server: server.trim().to_string(),
-                    port,
-                    nickname: nickname.trim().to_string(),
-                    username: None,
-                    channels,
-                    allowed_users,
-                    server_password: if server_password.trim().is_empty() {
-                        None
-                    } else {
-                        Some(server_password.trim().to_string())
-                    },
-                    nickserv_password: if nickserv_password.trim().is_empty() {
-                        None
-                    } else {
-                        Some(nickserv_password.trim().to_string())
-                    },
-                    sasl_password: if sasl_password.trim().is_empty() {
-                        None
-                    } else {
-                        Some(sasl_password.trim().to_string())
-                    },
-                    verify_tls: Some(verify_tls),
-                });
-            }
             ChannelMenuChoice::Webhook => {
                 // ── Webhook ──
                 println!();
@@ -4753,496 +3934,6 @@ fn setup_channels() -> Result<ChannelsConfig> {
                     "  {} Webhook on port {}",
                     style("✅").green().bold(),
                     style(&port).cyan()
-                );
-            }
-            ChannelMenuChoice::NextcloudTalk => {
-                // ── Nextcloud Talk ──
-                println!();
-                println!(
-                    "  {} {}",
-                    style("Nextcloud Talk Setup").white().bold(),
-                    style("— Talk webhook receive + OCS API send").dim()
-                );
-                print_bullet("1. Configure your Nextcloud Talk bot app and app token.");
-                print_bullet("2. Set webhook URL to: https://<your-public-url>/nextcloud-talk");
-                print_bullet(
-                    "3. Keep webhook_secret aligned with Nextcloud signature headers if enabled.",
-                );
-                println!();
-
-                let base_url: String = Input::new()
-                    .with_prompt("  Nextcloud base URL (e.g. https://cloud.example.com)")
-                    .interact_text()?;
-
-                let base_url = base_url.trim().trim_end_matches('/').to_string();
-                if base_url.is_empty() {
-                    println!("  {} Skipped — base URL required", style("→").dim());
-                    continue;
-                }
-
-                let app_token: String = Input::new()
-                    .with_prompt("  App token (Talk bot token)")
-                    .interact_text()?;
-
-                if app_token.trim().is_empty() {
-                    println!("  {} Skipped — app token required", style("→").dim());
-                    continue;
-                }
-
-                let webhook_secret: String = Input::new()
-                    .with_prompt("  Webhook secret (optional, Enter to skip)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let allowed_users_raw: String = Input::new()
-                    .with_prompt("  Allowed Nextcloud actor IDs (comma-separated, or * for all)")
-                    .default("*".into())
-                    .interact_text()?;
-
-                let allowed_users = if allowed_users_raw.trim() == "*" {
-                    vec!["*".into()]
-                } else {
-                    allowed_users_raw
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect()
-                };
-
-                config.nextcloud_talk = Some(NextcloudTalkConfig {
-                    base_url,
-                    app_token: app_token.trim().to_string(),
-                    webhook_secret: if webhook_secret.trim().is_empty() {
-                        None
-                    } else {
-                        Some(webhook_secret.trim().to_string())
-                    },
-                    allowed_users,
-                });
-
-                println!("  {} Nextcloud Talk configured", style("✅").green().bold());
-            }
-            ChannelMenuChoice::DingTalk => {
-                // ── DingTalk ──
-                println!();
-                println!(
-                    "  {} {}",
-                    style("DingTalk Setup").white().bold(),
-                    style("— DingTalk Stream Mode").dim()
-                );
-                print_bullet("1. Go to DingTalk developer console (open.dingtalk.com)");
-                print_bullet("2. Create an app and enable the Stream Mode bot");
-                print_bullet("3. Copy the Client ID (AppKey) and Client Secret (AppSecret)");
-                println!();
-
-                let client_id: String = Input::new()
-                    .with_prompt("  Client ID (AppKey)")
-                    .interact_text()?;
-
-                if client_id.trim().is_empty() {
-                    println!("  {} Skipped", style("→").dim());
-                    continue;
-                }
-
-                let client_secret: String = Input::new()
-                    .with_prompt("  Client Secret (AppSecret)")
-                    .interact_text()?;
-
-                // Test connection
-                print!("  {} Testing connection... ", style("⏳").dim());
-                let client = reqwest::blocking::Client::new();
-                let body = serde_json::json!({
-                    "clientId": client_id,
-                    "clientSecret": client_secret,
-                });
-                match client
-                    .post("https://api.dingtalk.com/v1.0/gateway/connections/open")
-                    .json(&body)
-                    .send()
-                {
-                    Ok(resp) if resp.status().is_success() => {
-                        println!(
-                            "\r  {} DingTalk credentials verified        ",
-                            style("✅").green().bold()
-                        );
-                    }
-                    _ => {
-                        println!(
-                            "\r  {} Connection failed — check your credentials",
-                            style("❌").red().bold()
-                        );
-                        continue;
-                    }
-                }
-
-                let users_str: String = Input::new()
-                    .with_prompt("  Allowed staff IDs (comma-separated, '*' for all)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let allowed_users: Vec<String> = users_str
-                    .split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-
-                config.dingtalk = Some(DingTalkConfig {
-                    client_id,
-                    client_secret,
-                    allowed_users,
-                });
-            }
-            ChannelMenuChoice::QqOfficial => {
-                // ── QQ Official ──
-                println!();
-                println!(
-                    "  {} {}",
-                    style("QQ Official Setup").white().bold(),
-                    style("— Tencent QQ Bot SDK").dim()
-                );
-                print_bullet("1. Go to QQ Bot developer console (q.qq.com)");
-                print_bullet("2. Create a bot application");
-                print_bullet("3. Copy the App ID and App Secret");
-                println!();
-
-                let app_id: String = Input::new().with_prompt("  App ID").interact_text()?;
-
-                if app_id.trim().is_empty() {
-                    println!("  {} Skipped", style("→").dim());
-                    continue;
-                }
-
-                let app_secret: String =
-                    Input::new().with_prompt("  App Secret").interact_text()?;
-
-                // Test connection
-                print!("  {} Testing connection... ", style("⏳").dim());
-                let client = reqwest::blocking::Client::new();
-                let body = serde_json::json!({
-                    "appId": app_id,
-                    "clientSecret": app_secret,
-                });
-                match client
-                    .post("https://bots.qq.com/app/getAppAccessToken")
-                    .json(&body)
-                    .send()
-                {
-                    Ok(resp) if resp.status().is_success() => {
-                        let data: serde_json::Value = resp.json().unwrap_or_default();
-                        if data.get("access_token").is_some() {
-                            println!(
-                                "\r  {} QQ Bot credentials verified        ",
-                                style("✅").green().bold()
-                            );
-                        } else {
-                            println!(
-                                "\r  {} Auth error — check your credentials",
-                                style("❌").red().bold()
-                            );
-                            continue;
-                        }
-                    }
-                    _ => {
-                        println!(
-                            "\r  {} Connection failed — check your credentials",
-                            style("❌").red().bold()
-                        );
-                        continue;
-                    }
-                }
-
-                let users_str: String = Input::new()
-                    .with_prompt("  Allowed user IDs (comma-separated, '*' for all)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let allowed_users: Vec<String> = users_str
-                    .split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-
-                config.qq = Some(QQConfig {
-                    app_id,
-                    app_secret,
-                    allowed_users,
-                });
-            }
-            ChannelMenuChoice::Lark | ChannelMenuChoice::Feishu => {
-                let is_feishu = matches!(choice, ChannelMenuChoice::Feishu);
-                let provider_label = if is_feishu { "Feishu" } else { "Lark" };
-                let provider_host = if is_feishu {
-                    "open.feishu.cn"
-                } else {
-                    "open.larksuite.com"
-                };
-                let base_url = if is_feishu {
-                    "https://open.feishu.cn/open-apis"
-                } else {
-                    "https://open.larksuite.com/open-apis"
-                };
-
-                // ── Lark / Feishu ──
-                println!();
-                println!(
-                    "  {} {}",
-                    style(format!("{provider_label} Setup")).white().bold(),
-                    style(format!("— talk to Gloamy from {provider_label}")).dim()
-                );
-                print_bullet(&format!(
-                    "1. Go to {provider_label} Open Platform ({provider_host})"
-                ));
-                print_bullet("2. Create an app and enable 'Bot' capability");
-                print_bullet("3. Copy the App ID and App Secret");
-                println!();
-
-                let app_id: String = Input::new().with_prompt("  App ID").interact_text()?;
-                let app_id = app_id.trim().to_string();
-
-                if app_id.trim().is_empty() {
-                    println!("  {} Skipped", style("→").dim());
-                    continue;
-                }
-
-                let app_secret: String =
-                    Input::new().with_prompt("  App Secret").interact_text()?;
-                let app_secret = app_secret.trim().to_string();
-
-                if app_secret.is_empty() {
-                    println!("  {} App Secret is required", style("❌").red().bold());
-                    continue;
-                }
-
-                // Test connection (run entirely in separate thread — Response must be used/dropped there)
-                print!("  {} Testing connection... ", style("⏳").dim());
-                let app_id_clone = app_id.clone();
-                let app_secret_clone = app_secret.clone();
-                let endpoint = format!("{base_url}/auth/v3/tenant_access_token/internal");
-
-                let thread_result = std::thread::spawn(move || {
-                    let client = reqwest::blocking::Client::builder()
-                        .timeout(Duration::from_secs(8))
-                        .connect_timeout(Duration::from_secs(4))
-                        .build()
-                        .map_err(|err| format!("failed to build HTTP client: {err}"))?;
-                    let body = serde_json::json!({
-                        "app_id": app_id_clone,
-                        "app_secret": app_secret_clone,
-                    });
-
-                    let response = client
-                        .post(endpoint)
-                        .json(&body)
-                        .send()
-                        .map_err(|err| format!("request error: {err}"))?;
-
-                    let status = response.status();
-                    let payload: Value = response.json().unwrap_or_default();
-                    let has_token = payload
-                        .get("tenant_access_token")
-                        .and_then(Value::as_str)
-                        .is_some_and(|token| !token.trim().is_empty());
-
-                    if status.is_success() && has_token {
-                        return Ok::<(), String>(());
-                    }
-
-                    let detail = payload
-                        .get("msg")
-                        .or_else(|| payload.get("message"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown error");
-
-                    Err(format!("auth rejected ({status}): {detail}"))
-                })
-                .join();
-
-                match thread_result {
-                    Ok(Ok(())) => {
-                        println!(
-                            "\r  {} {provider_label} credentials verified        ",
-                            style("✅").green().bold()
-                        );
-                    }
-                    Ok(Err(reason)) => {
-                        println!(
-                            "\r  {} Connection failed — check your credentials",
-                            style("❌").red().bold()
-                        );
-                        println!("    {}", style(reason).dim());
-                        continue;
-                    }
-                    Err(_) => {
-                        println!(
-                            "\r  {} Connection failed — check your credentials",
-                            style("❌").red().bold()
-                        );
-                        continue;
-                    }
-                }
-
-                let receive_mode_choice = Select::new()
-                    .with_prompt("  Receive Mode")
-                    .items([
-                        "WebSocket (recommended, no public IP needed)",
-                        "Webhook (requires public HTTPS endpoint)",
-                    ])
-                    .default(0)
-                    .interact()?;
-
-                let receive_mode = if receive_mode_choice == 0 {
-                    LarkReceiveMode::Websocket
-                } else {
-                    LarkReceiveMode::Webhook
-                };
-
-                let verification_token = if receive_mode == LarkReceiveMode::Webhook {
-                    let token: String = Input::new()
-                        .with_prompt("  Verification Token (optional, for Webhook mode)")
-                        .allow_empty(true)
-                        .interact_text()?;
-                    if token.is_empty() {
-                        None
-                    } else {
-                        Some(token)
-                    }
-                } else {
-                    None
-                };
-
-                if receive_mode == LarkReceiveMode::Webhook && verification_token.is_none() {
-                    println!(
-                        "  {} Verification Token is empty — webhook authenticity checks are reduced.",
-                        style("⚠").yellow().bold()
-                    );
-                }
-
-                let port = if receive_mode == LarkReceiveMode::Webhook {
-                    let p: String = Input::new()
-                        .with_prompt("  Webhook Port")
-                        .default("8080".into())
-                        .interact_text()?;
-                    Some(p.parse().unwrap_or(8080))
-                } else {
-                    None
-                };
-
-                let users_str: String = Input::new()
-                    .with_prompt("  Allowed user Open IDs (comma-separated, '*' for all)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let allowed_users: Vec<String> = users_str
-                    .split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-
-                if allowed_users.is_empty() {
-                    println!(
-                        "  {} No users allowlisted — {provider_label} inbound messages will be denied until you add Open IDs or '*'.",
-                        style("⚠").yellow().bold()
-                    );
-                }
-
-                config.lark = Some(LarkConfig {
-                    app_id,
-                    app_secret,
-                    verification_token,
-                    encrypt_key: None,
-                    allowed_users,
-                    mention_only: false,
-                    use_feishu: is_feishu,
-                    receive_mode,
-                    port,
-                });
-            }
-            ChannelMenuChoice::Nostr => {
-                // ── Nostr ──
-                println!();
-                println!(
-                    "  {} {}",
-                    style("Nostr Setup").white().bold(),
-                    style("— private messages via NIP-04 & NIP-17").dim()
-                );
-                print_bullet("Gloamy will listen for encrypted DMs on Nostr relays.");
-                print_bullet("You need a Nostr private key (hex or nsec) and at least one relay.");
-                println!();
-
-                let private_key: String = Input::new()
-                    .with_prompt("  Private key (hex or nsec1...)")
-                    .interact_text()?;
-
-                if private_key.trim().is_empty() {
-                    println!("  {} Skipped", style("→").dim());
-                    continue;
-                }
-
-                // Validate the key immediately
-                match nostr_sdk::Keys::parse(private_key.trim()) {
-                    Ok(keys) => {
-                        println!(
-                            "  {} Key valid — public key: {}",
-                            style("✅").green().bold(),
-                            style(keys.public_key().to_hex()).cyan()
-                        );
-                    }
-                    Err(_) => {
-                        println!(
-                            "  {} Invalid private key — check format and try again",
-                            style("❌").red().bold()
-                        );
-                        continue;
-                    }
-                }
-
-                let default_relays = default_nostr_relays().join(",");
-                let relays_str: String = Input::new()
-                    .with_prompt("  Relay URLs (comma-separated, Enter for defaults)")
-                    .default(default_relays)
-                    .interact_text()?;
-
-                let relays: Vec<String> = relays_str
-                    .split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-
-                print_bullet("Allowlist pubkeys that can message the bot (hex or npub).");
-                print_bullet("Use '*' to allow anyone (not recommended for production).");
-
-                let pubkeys_str: String = Input::new()
-                    .with_prompt("  Allowed pubkeys (comma-separated, or * for all)")
-                    .allow_empty(true)
-                    .interact_text()?;
-
-                let allowed_pubkeys: Vec<String> = if pubkeys_str.trim() == "*" {
-                    vec!["*".into()]
-                } else {
-                    pubkeys_str
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect()
-                };
-
-                if allowed_pubkeys.is_empty() {
-                    println!(
-                        "  {} No pubkeys allowlisted — inbound messages will be denied until you add pubkeys or '*'.",
-                        style("⚠").yellow().bold()
-                    );
-                }
-
-                config.nostr = Some(NostrConfig {
-                    private_key: private_key.trim().to_string(),
-                    relays: relays.clone(),
-                    allowed_pubkeys,
-                });
-
-                println!(
-                    "  {} Nostr configured with {} relay(s)",
-                    style("✅").green().bold(),
-                    style(relays.len()).cyan()
                 );
             }
             ChannelMenuChoice::Done => break,
@@ -7113,6 +5804,10 @@ mod tests {
             Some("https://api.moonshot.ai/v1/models")
         );
         assert_eq!(
+            models_endpoint_for_provider("anet"),
+            Some("http://127.0.0.1:11434/v1/models")
+        );
+        assert_eq!(
             models_endpoint_for_provider("llamacpp"),
             Some("http://localhost:8080/v1/models")
         );
@@ -7423,6 +6118,7 @@ mod tests {
     #[test]
     fn provider_supports_keyless_local_usage_for_local_providers() {
         assert!(provider_supports_keyless_local_usage("ollama"));
+        assert!(provider_supports_keyless_local_usage("anet"));
         assert!(provider_supports_keyless_local_usage("llamacpp"));
         assert!(provider_supports_keyless_local_usage("llama.cpp"));
         assert!(provider_supports_keyless_local_usage("sglang"));
@@ -7504,65 +6200,49 @@ mod tests {
     }
 
     #[test]
-    fn channel_menu_choices_include_signal_nextcloud_lark_and_feishu() {
-        assert!(channel_menu_choices().contains(&ChannelMenuChoice::Signal));
-        assert!(channel_menu_choices().contains(&ChannelMenuChoice::NextcloudTalk));
-        assert!(channel_menu_choices().contains(&ChannelMenuChoice::Lark));
-        assert!(channel_menu_choices().contains(&ChannelMenuChoice::Feishu));
+    fn channel_menu_choices_match_supported_channels() {
+        assert_eq!(
+            channel_menu_choices(),
+            &[
+                ChannelMenuChoice::Telegram,
+                ChannelMenuChoice::WhatsApp,
+                ChannelMenuChoice::Webhook,
+                ChannelMenuChoice::Done,
+            ]
+        );
     }
 
     #[test]
-    fn launchable_channels_include_signal_mattermost_qq_nextcloud_and_feishu() {
+    fn launchable_channels_include_telegram_and_whatsapp_but_not_webhook() {
         let mut channels = ChannelsConfig::default();
         assert!(!has_launchable_channels(&channels));
 
-        channels.signal = Some(crate::config::schema::SignalConfig {
-            http_url: "http://127.0.0.1:8686".into(),
-            account: "+1234567890".into(),
-            group_id: None,
-            allowed_from: vec!["*".into()],
-            ignore_attachments: false,
-            ignore_stories: true,
+        channels.webhook = Some(WebhookConfig {
+            port: 8080,
+            secret: None,
         });
-        assert!(has_launchable_channels(&channels));
+        assert!(!has_launchable_channels(&channels));
 
-        channels.signal = None;
-        channels.mattermost = Some(crate::config::schema::MattermostConfig {
-            url: "https://mattermost.example.com".into(),
+        channels.telegram = Some(TelegramConfig {
             bot_token: "token".into(),
-            channel_id: Some("channel".into()),
             allowed_users: vec!["*".into()],
-            thread_replies: Some(true),
-            mention_only: Some(false),
+            stream_mode: StreamMode::default(),
+            draft_update_interval_ms: 1000,
+            interrupt_on_new_message: false,
+            mention_only: false,
         });
         assert!(has_launchable_channels(&channels));
 
-        channels.mattermost = None;
-        channels.qq = Some(crate::config::schema::QQConfig {
-            app_id: "app-id".into(),
-            app_secret: "app-secret".into(),
-            allowed_users: vec!["*".into()],
-        });
-        assert!(has_launchable_channels(&channels));
-
-        channels.qq = None;
-        channels.nextcloud_talk = Some(crate::config::schema::NextcloudTalkConfig {
-            base_url: "https://cloud.example.com".into(),
-            app_token: "token".into(),
-            webhook_secret: Some("secret".into()),
-            allowed_users: vec!["*".into()],
-        });
-        assert!(has_launchable_channels(&channels));
-
-        channels.nextcloud_talk = None;
-        channels.feishu = Some(crate::config::schema::FeishuConfig {
-            app_id: "cli_123".into(),
-            app_secret: "secret".into(),
-            encrypt_key: None,
-            verification_token: None,
-            allowed_users: vec!["*".into()],
-            receive_mode: crate::config::schema::LarkReceiveMode::Websocket,
-            port: None,
+        channels.telegram = None;
+        channels.whatsapp = Some(WhatsAppConfig {
+            access_token: Some("token".into()),
+            phone_number_id: Some("123".into()),
+            verify_token: Some("verify".into()),
+            app_secret: None,
+            session_path: None,
+            pair_phone: None,
+            pair_code: None,
+            allowed_numbers: vec!["*".into()],
         });
         assert!(has_launchable_channels(&channels));
     }

@@ -1,9 +1,5 @@
-use crate::agent::host::HostAgent;
-use crate::agent::worker::{ConversationToolLoopWorker, ToolLoopWorker};
 use crate::approval::{ApprovalManager, ApprovalRequest, ApprovalResponse};
 use crate::config::Config;
-use crate::grounding::GroundedRuntimePerceptionProvider;
-use crate::memory::episode::EpisodeManager;
 use crate::memory::{self, Memory, MemoryCategory};
 use crate::multimodal;
 use crate::observability::{self, runtime_trace, Observer, ObserverEvent};
@@ -36,6 +32,9 @@ const DEFAULT_MAX_TOOL_ITERATIONS: usize = 50;
 /// Safety bound for runtime-enforced continuation retries when the model tries
 /// to terminate while work is still unresolved.
 const MAX_RUNTIME_CONTINUATION_RETRIES: usize = 2;
+/// Rounds in a row in which every tool call repeats an earlier one before the turn ends.
+const MAX_DUPLICATE_ONLY_ROUNDS: usize = 2;
+const DUPLICATE_ONLY_NOTE: &str = "Every tool call you just made repeats a call already run in this turn, so none of them ran again; their results are above. Do not repeat them. If the task is done, reply with your final answer and no tool calls.";
 /// Maximum additional retries after a synthesized corrective guideline is injected.
 const MAX_PROMPT_EVOLUTION_RETRIES: usize = 1;
 /// Upper bound for persisted strategic prompt-evolution guidelines.
@@ -54,6 +53,9 @@ const PROMPT_EVOLUTION_STATE_FILE: &str = "memories/strategic/state.json";
 /// Minimum user-message length (in chars) for auto-save to memory.
 /// Matches the channel-side constant in `channels/mod.rs`.
 const AUTOSAVE_MIN_MESSAGE_CHARS: usize = 20;
+/// Prefixes of prompts written by gloamy's own schedulers (heartbeat, cron, PR reviews).
+/// They repeat on every run, so saving them as memories only crowds out real ones.
+const SCHEDULED_PROMPT_PREFIXES: [&str; 3] = ["[Heartbeat Task]", "[cron:", "[pr-review]"];
 
 static SENSITIVE_KEY_PATTERNS: LazyLock<RegexSet> = LazyLock::new(|| {
     RegexSet::new([
@@ -120,8 +122,11 @@ const COMPACTION_KEEP_RECENT_MESSAGES: usize = 20;
 /// Safety cap for compaction source transcript passed to the summarizer.
 const COMPACTION_MAX_SOURCE_CHARS: usize = 12_000;
 
-/// Max characters retained in stored compaction summary.
-const COMPACTION_MAX_SUMMARY_CHARS: usize = 2_000;
+/// Instructions for the model that writes the compaction handoff note.
+const COMPACTION_PROMPT: &str = include_str!("prompts/compaction.md");
+
+/// Max characters retained in the compaction handoff note; room for its five headings.
+const COMPACTION_MAX_SUMMARY_CHARS: usize = 3_000;
 
 /// Minimum interval between progress sends to avoid flooding the draft channel.
 pub(crate) const PROGRESS_MIN_INTERVAL_MS: u64 = 500;
@@ -228,12 +233,6 @@ fn classify_tool_failure(output: &str) -> &'static str {
     {
         return "transient_or_rate_limit";
     }
-    // GUI/AX element failures — AppleScript click/button/keystroke that couldn't
-    // find the target element. Must be checked before generic "missing" to avoid
-    // misclassifying as invalid_arguments.
-    if is_gui_element_failure(&lower) {
-        return "gui_element_not_found";
-    }
     if lower.contains("missing")
         || lower.contains("required")
         || lower.contains("invalid parameter")
@@ -269,27 +268,6 @@ fn classify_tool_failure(output: &str) -> &'static str {
     "execution_error"
 }
 
-/// Detect failures where AppleScript or AX tried to interact with a UI element
-/// that doesn't exist in the accessibility tree (common with custom controls).
-fn is_gui_element_failure(lower: &str) -> bool {
-    // AppleScript errors when a button/element can't be found
-    let has_ax_target = lower.contains("button")
-        || lower.contains("click")
-        || lower.contains("ui element")
-        || lower.contains("menu item")
-        || lower.contains("checkbox")
-        || lower.contains("pop up button")
-        || lower.contains("scroll area");
-    let has_ax_error = lower.contains("can't get")
-        || lower.contains("doesn't understand")
-        || lower.contains("invalid index")
-        || lower.contains("nselement")
-        || lower.contains("access not allowed")
-        || lower.contains("not accessible")
-        || lower.contains("axerror");
-    has_ax_target && has_ax_error
-}
-
 fn recovery_hint_for_failure(classification: &str, tool_name: &str) -> String {
     match classification {
         "unknown_tool" => format!(
@@ -311,14 +289,6 @@ fn recovery_hint_for_failure(classification: &str, tool_name: &str) -> String {
         ),
         "validation_failed" => format!(
             "{tool_name}: inspect the failing output, apply a targeted fix, and rerun validation"
-        ),
-        "gui_element_not_found" => format!(
-            "{tool_name}: the target UI element was not found in the accessibility tree. \
-            Many apps use custom controls that are invisible to AppleScript button/element queries. \
-            Do NOT retry the same AppleScript click. Instead: \
-            1) take a screenshot to locate the control visually, \
-            2) use mac_automation action=click_at with the pixel coordinates from the screenshot. \
-            This works on all controls including custom ones (e.g. Photo Booth shutter, media buttons)."
         ),
         "gui_agent_error" => format!(
             "{tool_name}: the action executed but verification failed due to incorrect parameters (wrong selector, bad value, or incorrect action). \
@@ -348,8 +318,7 @@ fn recovery_hint_for_failure(classification: &str, tool_name: &str) -> String {
         ),
         "gui_verification_failed" => format!(
             "{tool_name}: the GUI action executed but post-action verification failed. \
-            Take a screenshot or inspect native app state, then adjust the action or expectations. \
-            For mac_automation on native apps, prefer inspect_window_elements plus pre_observe:auto and a concrete expect condition instead of retrying blind."
+            Take a browser snapshot, then adjust the action or expectations."
         ),
         _ => format!(
             "{tool_name}: gather more context, narrow the step, or switch to another tool"
@@ -1109,9 +1078,6 @@ fn build_runtime_continuation_note(
 
     let tool_names: HashSet<&str> = tools_registry.iter().map(|tool| tool.name()).collect();
     let mut ladder = Vec::new();
-    if tool_names.contains("mac_automation") {
-        ladder.push("`mac_automation` (`launch_app` -> `activate_app` -> `run_applescript`)");
-    }
     if tool_names.contains("browser") {
         ladder.push("`browser` (use `computer_use` actions when configured)");
     }
@@ -1327,6 +1293,21 @@ pub(crate) fn extract_task_plan(text: &str) -> Option<String> {
     Some(inner.to_string())
 }
 
+/// Remove every `<plan>...</plan>` block: plans steer the loop and are not for the user.
+fn strip_task_plans(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<plan>") {
+        let Some(length) = rest[start..].find("</plan>") else {
+            break;
+        };
+        shown.push_str(&rest[..start]);
+        rest = &rest[start + length + "</plan>".len()..];
+    }
+    shown.push_str(rest);
+    shown.trim().to_string()
+}
+
 /// Convert a tool registry to OpenAI function-calling format for native tool support.
 fn tools_to_openai_format(tools_registry: &[Box<dyn Tool>]) -> Vec<serde_json::Value> {
     tools_registry
@@ -1342,6 +1323,14 @@ fn tools_to_openai_format(tools_registry: &[Box<dyn Tool>]) -> Vec<serde_json::V
             })
         })
         .collect()
+}
+
+/// Saves real user messages; skips short ones and prompts from gloamy's own schedulers.
+fn should_autosave_user_message(message: &str) -> bool {
+    message.chars().count() >= AUTOSAVE_MIN_MESSAGE_CHARS
+        && !SCHEDULED_PROMPT_PREFIXES
+            .iter()
+            .any(|prefix| message.starts_with(prefix))
 }
 
 fn autosave_memory_key(prefix: &str) -> String {
@@ -1420,15 +1409,8 @@ async fn auto_compact_history(
     let to_compact: Vec<ChatMessage> = history[start..compact_end].to_vec();
     let transcript = build_compaction_transcript(&to_compact);
 
-    let summarizer_system = "You are a conversation compaction engine. Summarize older chat history into concise context for future turns. Preserve: user preferences, commitments, decisions, unresolved tasks, key facts. Omit: filler, repeated chit-chat, verbose tool logs. Output plain text bullet points only.";
-
-    let summarizer_user = format!(
-        "Summarize the following conversation history for context preservation. Keep it short (max 12 bullet points).\n\n{}",
-        transcript
-    );
-
     let summary_raw = provider
-        .chat_with_system(Some(summarizer_system), &summarizer_user, model, 0.2)
+        .chat_with_system(Some(COMPACTION_PROMPT), &transcript, model, 0.2)
         .await
         .unwrap_or_else(|_| {
             // Fallback to deterministic local truncation when summarization fails.
@@ -1568,138 +1550,21 @@ fn canonicalize_json_for_tool_signature(value: &serde_json::Value) -> serde_json
     }
 }
 
+/// True when the round has tool calls and every one repeats a call already run this turn.
+fn is_duplicate_only_round(
+    calls: &[ParsedToolCall],
+    seen_signatures: &HashSet<(String, String)>,
+) -> bool {
+    !calls.is_empty()
+        && calls
+            .iter()
+            .all(|call| seen_signatures.contains(&tool_call_signature(&call.name, &call.arguments)))
+}
+
 fn tool_call_signature(name: &str, arguments: &serde_json::Value) -> (String, String) {
     let canonical_args = canonicalize_json_for_tool_signature(arguments);
     let args_json = serde_json::to_string(&canonical_args).unwrap_or_else(|_| "{}".to_string());
     (name.trim().to_ascii_lowercase(), args_json)
-}
-
-fn is_perception_capture_call(name: &str) -> bool {
-    name.trim().eq_ignore_ascii_case("perception_capture")
-}
-
-fn perception_capture_requests_required_modalities(
-    arguments: &serde_json::Value,
-    mode: crate::config::ClickAtPreflightMode,
-) -> bool {
-    use crate::config::ClickAtPreflightMode;
-    match mode {
-        ClickAtPreflightMode::None => true,
-        ClickAtPreflightMode::WidgetOnly => arguments
-            .get("include_widget_tree")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(true),
-        ClickAtPreflightMode::WidgetAndOcr => {
-            let include_widget_tree = arguments
-                .get("include_widget_tree")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(true);
-            let include_ocr = arguments
-                .get("include_ocr")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            include_widget_tree && include_ocr
-        }
-    }
-}
-
-fn parse_perception_capture_payload(output: &str) -> Option<serde_json::Value> {
-    let json_start = output.find('{')?;
-    serde_json::from_str(output[json_start..].trim()).ok()
-}
-
-fn perception_capture_completed_required_modalities(
-    output: &str,
-    mode: crate::config::ClickAtPreflightMode,
-) -> bool {
-    use crate::config::ClickAtPreflightMode;
-    if mode == ClickAtPreflightMode::None {
-        return true;
-    }
-
-    let Some(payload) = parse_perception_capture_payload(output) else {
-        return false;
-    };
-
-    let widget_completed = payload
-        .pointer("/diagnostics/modalities/widget_tree/completed")
-        .and_then(serde_json::Value::as_bool);
-
-    match mode {
-        ClickAtPreflightMode::WidgetOnly => {
-            if let Some(w) = widget_completed {
-                return w;
-            }
-            let widget_present = payload
-                .pointer("/screen_state/widget_tree")
-                .is_some_and(serde_json::Value::is_object);
-            let has_widget_error = payload
-                .pointer("/diagnostics/errors")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|errors| {
-                    errors
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .any(|error| {
-                            error.contains("Widget tree capture failed")
-                                || error
-                                    .contains("Widget tree capture returned no active window tree")
-                        })
-                });
-            widget_present && !has_widget_error
-        }
-        ClickAtPreflightMode::WidgetAndOcr | ClickAtPreflightMode::None => {
-            let ocr_completed = payload
-                .pointer("/diagnostics/modalities/ocr/completed")
-                .and_then(serde_json::Value::as_bool);
-            if let (Some(w), Some(o)) = (widget_completed, ocr_completed) {
-                return w && o;
-            }
-            let widget_present = payload
-                .pointer("/screen_state/widget_tree")
-                .is_some_and(serde_json::Value::is_object);
-            let has_required_modality_error = payload
-                .pointer("/diagnostics/errors")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|errors| {
-                    errors
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .any(|error| {
-                            error.contains("Widget tree capture failed")
-                                || error
-                                    .contains("Widget tree capture returned no active window tree")
-                                || error.contains("OCR extraction failed")
-                                || error.contains("OCR requested but screenshot capture failed")
-                        })
-                });
-            widget_present && !has_required_modality_error
-        }
-    }
-}
-
-fn perception_capture_satisfies_preflight_requirements(
-    arguments: &serde_json::Value,
-    output: &str,
-    mode: crate::config::ClickAtPreflightMode,
-) -> bool {
-    use crate::config::ClickAtPreflightMode;
-    if mode == ClickAtPreflightMode::None {
-        return true;
-    }
-    perception_capture_requests_required_modalities(arguments, mode)
-        && perception_capture_completed_required_modalities(output, mode)
-}
-
-fn is_mac_automation_click_at_call(name: &str, arguments: &serde_json::Value) -> bool {
-    if !name.trim().eq_ignore_ascii_case("mac_automation") {
-        return false;
-    }
-
-    arguments
-        .get("action")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|action| action.eq_ignore_ascii_case("click_at"))
 }
 
 fn parse_tool_call_value(value: &serde_json::Value) -> Option<ParsedToolCall> {
@@ -3226,7 +3091,6 @@ pub(crate) async fn agent_turn(
         &[],
         None,
         None,
-        crate::config::ClickAtPreflightMode::default(),
         None,
     )
     .await
@@ -3420,7 +3284,6 @@ pub(crate) async fn run_tool_call_loop(
     excluded_tools: &[String],
     task_persistence: Option<&TaskPersistenceContext<'_>>,
     mut tool_outcomes_sink: Option<&mut Vec<crate::agent::lesson::ToolOutcome>>,
-    click_at_preflight: crate::config::ClickAtPreflightMode,
     lesson_persist: Option<&crate::agent::lesson::LessonPersistCtx<'_>>,
 ) -> Result<String> {
     let max_iterations = if max_tool_iterations == 0 {
@@ -3437,6 +3300,9 @@ pub(crate) async fn run_tool_call_loop(
     let use_native_tools = provider.supports_native_tools() && !tool_specs.is_empty();
     let turn_id = Uuid::new_v4().to_string();
     let mut seen_tool_signatures: HashSet<(String, String)> = HashSet::new();
+    let mut duplicate_only_rounds = 0usize;
+    let mut last_reply_text = String::new();
+    let mut repeated_failures = crate::agent::stuck::RepeatedFailures::default();
     let mut execution_checkpoint_note: Option<String> = None;
     let mut continuation_guard_note: Option<String> = None;
     let mut unresolved_failed_steps: Vec<String> = Vec::new();
@@ -3446,13 +3312,13 @@ pub(crate) async fn run_tool_call_loop(
     let mut prompt_evolution_retries = 0usize;
     let mut prompt_evolution_active_rule_id: Option<String> = None;
     let mut prompt_evolution_active_guard_event: Option<String> = None;
-    let mut has_recent_perception_capture = false;
     let mut prompt_evolution_note = load_prompt_evolution_note();
     let requested_output_extension = latest_requested_output_extension(history);
     let mut produced_requested_artifact = requested_output_extension
         .is_some_and(|extension| history_contains_artifact_extension(history, extension));
 
     for iteration in 0..max_iterations {
+        crate::agent::observation::mask_old_results(history);
         if cancellation_token
             .as_ref()
             .is_some_and(CancellationToken::is_cancelled)
@@ -3700,14 +3566,49 @@ pub(crate) async fn run_tool_call_loop(
                 }
             };
 
-        let display_text = if parsed_text.is_empty() {
-            response_text.clone()
+        let display_text = strip_task_plans(if parsed_text.is_empty() {
+            &response_text
         } else {
-            parsed_text
-        };
+            &parsed_text
+        });
 
         if let Some(plan) = extract_task_plan(&response_text) {
             task_plan_note = Some(format!("## Task Plan\n\n{plan}"));
+        }
+
+        // A round that only repeats earlier calls does nothing. The first such round gets a
+        // note asking for the final answer; another one in a row ends the turn.
+        let duplicate_only = is_duplicate_only_round(&tool_calls, &seen_tool_signatures);
+        duplicate_only_rounds = if duplicate_only {
+            duplicate_only_rounds + 1
+        } else {
+            0
+        };
+        let (tool_calls, display_text) = if duplicate_only_rounds >= MAX_DUPLICATE_ONLY_ROUNDS {
+            runtime_trace::record_event(
+                "duplicate_only_rounds_ended_turn",
+                Some(channel_name),
+                Some(provider_name),
+                Some(model),
+                Some(&turn_id),
+                Some(true),
+                None,
+                serde_json::json!({ "iteration": iteration + 1, "rounds": duplicate_only_rounds }),
+            );
+            let text = if display_text.is_empty() {
+                last_reply_text.clone()
+            } else {
+                display_text
+            };
+            (Vec::new(), text)
+        } else {
+            if duplicate_only {
+                continuation_guard_note = Some(DUPLICATE_ONLY_NOTE.to_string());
+            }
+            (tool_calls, display_text)
+        };
+        if !display_text.is_empty() {
+            last_reply_text.clone_from(&display_text);
         }
 
         // ── Progress: LLM responded ─────────────────────────────
@@ -4017,7 +3918,7 @@ pub(crate) async fn run_tool_call_loop(
 
         // Print any text the LLM produced alongside tool calls (unless silent)
         if !silent && !display_text.is_empty() {
-            print!("{display_text}");
+            println!("{display_text}");
             let _ = std::io::stdout().flush();
         }
 
@@ -4032,10 +3933,9 @@ pub(crate) async fn run_tool_call_loop(
             (0..tool_calls.len()).map(|_| None).collect();
         let mut effective_calls: Vec<Option<ParsedToolCall>> =
             (0..tool_calls.len()).map(|_| None).collect();
-        let mut allow_parallel_execution = should_execute_tools_in_parallel(&tool_calls, approval);
+        let allow_parallel_execution = should_execute_tools_in_parallel(&tool_calls, approval);
         let mut executable_indices: Vec<usize> = Vec::new();
         let mut executable_calls: Vec<ParsedToolCall> = Vec::new();
-        let mut perception_preflight_available = has_recent_perception_capture;
 
         for (idx, call) in tool_calls.iter().enumerate() {
             // ── Hook: before_tool_call (modifying) ──────────
@@ -4089,7 +3989,7 @@ pub(crate) async fn run_tool_call_loop(
 
             // ── Approval hook ────────────────────────────────
             if let Some(mgr) = approval {
-                let gui_managed_tool = matches!(tool_name.as_str(), "browser" | "mac_automation");
+                let gui_managed_tool = tool_name == "browser";
 
                 if !gui_managed_tool && mgr.needs_approval(&tool_name) {
                     let request = ApprovalRequest {
@@ -4141,62 +4041,6 @@ pub(crate) async fn run_tool_call_loop(
                         continue;
                     }
                 }
-            }
-
-            if is_perception_capture_call(&tool_name) {
-                allow_parallel_execution = false;
-            }
-
-            if is_mac_automation_click_at_call(&tool_name, &tool_args) {
-                if !perception_preflight_available
-                    && click_at_preflight != crate::config::ClickAtPreflightMode::None
-                {
-                    let denied = match click_at_preflight {
-                        crate::config::ClickAtPreflightMode::WidgetOnly => "Blocked by runtime policy: call perception_capture with include_widget_tree=true and complete the widget tree modality successfully, before mac_automation click_at.".to_string(),
-                        _ => "Blocked by runtime policy: call perception_capture with include_widget_tree=true and include_ocr=true, and complete both modalities successfully, before mac_automation click_at.".to_string(),
-                    };
-                    runtime_trace::record_event(
-                        "tool_call_result",
-                        Some(channel_name),
-                        Some(provider_name),
-                        Some(model),
-                        Some(&turn_id),
-                        Some(false),
-                        Some(&denied),
-                        serde_json::json!({
-                            "iteration": iteration + 1,
-                            "tool": tool_name.clone(),
-                            "arguments": scrub_credentials(&tool_args.to_string()),
-                            "policy_blocked": "missing_perception_preflight",
-                        }),
-                    );
-                    ordered_results[idx] = Some((
-                        tool_name.clone(),
-                        call.tool_call_id.clone(),
-                        ToolExecutionOutcome {
-                            output: denied.clone(),
-                            success: false,
-                            error_reason: Some(denied),
-                            duration: Duration::ZERO,
-                        },
-                    ));
-                    effective_calls[idx] = Some(ParsedToolCall {
-                        name: tool_name,
-                        arguments: tool_args,
-                        tool_call_id: call.tool_call_id.clone(),
-                    });
-                    continue;
-                }
-
-                // In stricter modes every click_at consumes the preflight
-                // snapshot (1:1 click-to-capture contract). In WidgetOnly
-                // mode the snapshot only grounds coordinates, so we keep it
-                // valid for subsequent clicks in the same iteration — see
-                // the symmetric carve-out in the checkpoint loop below.
-                if click_at_preflight != crate::config::ClickAtPreflightMode::WidgetOnly {
-                    perception_preflight_available = false;
-                }
-                allow_parallel_execution = false;
             }
 
             let signature = tool_call_signature(&tool_name, &tool_args);
@@ -4295,7 +4139,7 @@ pub(crate) async fn run_tool_call_loop(
         for ((idx, call), outcome) in executable_indices
             .iter()
             .zip(executable_calls.iter())
-            .zip(executed_outcomes.into_iter())
+            .zip(executed_outcomes)
         {
             runtime_trace::record_event(
                 "tool_call_result",
@@ -4364,6 +4208,15 @@ pub(crate) async fn run_tool_call_loop(
             })
             .collect();
         execution_checkpoint_note = build_execution_checkpoint_note(&checkpoint_items);
+        for item in checkpoint_items.iter().filter(|item| !item.success) {
+            if let Some(warning) =
+                repeated_failures.record(&item.tool_name, classify_tool_failure(&item.output))
+            {
+                let note = execution_checkpoint_note.get_or_insert_with(String::new);
+                note.push_str(&warning);
+                note.push('\n');
+            }
+        }
 
         for (idx, entry) in ordered_results.into_iter().enumerate() {
             if let Some((tool_name, tool_call_id, outcome)) = entry {
@@ -4397,12 +4250,12 @@ pub(crate) async fn run_tool_call_loop(
                         output: outcome.output.clone(),
                     });
                 }
-                individual_results.push((tool_call_id, outcome.output.clone()));
+                let bounded_output = crate::agent::observation::bound_output(&outcome.output);
                 let _ = writeln!(
                     tool_results,
-                    "<tool_result name=\"{}\">\n{}\n</tool_result>",
-                    tool_name, outcome.output
+                    "<tool_result name=\"{tool_name}\">\n{bounded_output}\n</tool_result>"
                 );
+                individual_results.push((tool_call_id, bounded_output));
             }
         }
         if let (Some(ctx), Some(sink)) = (lesson_persist, tool_outcomes_sink.as_mut()) {
@@ -4430,34 +4283,6 @@ pub(crate) async fn run_tool_call_loop(
         unresolved_failed_steps.dedup();
         if unresolved_failed_steps.is_empty() {
             continuation_retries = 0;
-        }
-
-        for item in &checkpoint_items {
-            if is_perception_capture_call(&item.tool_name) {
-                has_recent_perception_capture = item.success
-                    && perception_capture_satisfies_preflight_requirements(
-                        &item.arguments,
-                        &item.output,
-                        click_at_preflight,
-                    );
-            }
-            if is_mac_automation_click_at_call(&item.tool_name, &item.arguments) && item.success {
-                // In WidgetAndOcr / None modes the snapshot represents a
-                // stricter verification contract, so we force a fresh capture
-                // after every successful click (original behavior).
-                //
-                // In WidgetOnly mode the snapshot only grounds coordinates;
-                // requiring a fresh 2-3s capture between every sequential
-                // click makes multi-click flows (e.g. click-through menus)
-                // linearly slow without adding any real guarantee. The agent
-                // will re-capture explicitly whenever state changes in a way
-                // it cares about. Keeping the snapshot valid across clicks
-                // within the same iteration window restores interactive
-                // pacing for GUI tasks like creating a PowerPoint deck.
-                if click_at_preflight != crate::config::ClickAtPreflightMode::WidgetOnly {
-                    has_recent_perception_capture = false;
-                }
-            }
         }
 
         // Add assistant message with tool calls + tool results to history.
@@ -4605,24 +4430,8 @@ pub(crate) fn build_tool_instructions(tools_registry: &[Box<dyn Tool>]) -> Strin
     instructions
 }
 
-fn hashed_session_suffix(seed: &str) -> String {
-    let digest = Sha256::digest(seed.as_bytes());
-    hex::encode(digest)[..16].to_string()
-}
-
-fn workspace_scoped_session_id(prefix: &str, workspace_dir: &Path) -> String {
-    let workspace_seed = workspace_dir.to_string_lossy();
-    format!("{prefix}_{}", hashed_session_suffix(&workspace_seed))
-}
-
-fn message_scoped_session_id(prefix: &str, workspace_dir: &Path, message: &str) -> String {
-    let seed = format!("{}:{message}", workspace_dir.to_string_lossy());
-    format!("{prefix}_{}", hashed_session_suffix(&seed))
-}
-
 #[allow(clippy::too_many_arguments)]
-async fn run_host_agent_single_step(
-    session_id: String,
+async fn run_single_turn(
     full_context: &str,
     user_goal: &str,
     system_prompt: String,
@@ -4639,111 +4448,43 @@ async fn run_host_agent_single_step(
     multimodal_config: crate::config::MultimodalConfig,
     max_tool_iterations: usize,
     self_learning: bool,
-    click_at_preflight: crate::config::ClickAtPreflightMode,
 ) -> Result<String> {
-    let episode_manager =
-        EpisodeManager::load_or_new(memory.clone(), session_id, user_goal.to_string()).await?;
-    let mut host_agent = HostAgent::new(
-        Arc::new(GroundedRuntimePerceptionProvider::for_host_runtime()),
-        episode_manager,
-    );
-    if channel_name == "cli" {
-        host_agent.register_worker(Arc::new(ToolLoopWorker::for_terminal_host(
-            Arc::clone(&provider),
-            Arc::clone(&tools_registry),
-            Arc::clone(&observer),
-            provider_name.to_string(),
-            model_name.to_string(),
-            temperature,
-            silent,
-            channel_name.to_string(),
-            multimodal_config.clone(),
-            max_tool_iterations,
-            system_prompt.clone(),
-            approval_manager.clone(),
-            self_learning,
-            Arc::clone(&memory),
-            click_at_preflight,
-        )));
-        host_agent.register_worker(Arc::new(ToolLoopWorker::for_browser_host(
-            Arc::clone(&provider),
-            Arc::clone(&tools_registry),
-            Arc::clone(&observer),
-            provider_name.to_string(),
-            model_name.to_string(),
-            temperature,
-            silent,
-            channel_name.to_string(),
-            multimodal_config.clone(),
-            max_tool_iterations,
-            system_prompt.clone(),
-            approval_manager.clone(),
-            self_learning,
-            Arc::clone(&memory),
-            click_at_preflight,
-        )));
-        host_agent.register_worker(Arc::new(ToolLoopWorker::for_editor_host(
-            Arc::clone(&provider),
-            Arc::clone(&tools_registry),
-            Arc::clone(&observer),
-            provider_name.to_string(),
-            model_name.to_string(),
-            temperature,
-            silent,
-            channel_name.to_string(),
-            multimodal_config.clone(),
-            max_tool_iterations,
-            system_prompt.clone(),
-            approval_manager.clone(),
-            self_learning,
-            Arc::clone(&memory),
-            click_at_preflight,
-        )));
-        host_agent.register_worker(Arc::new(ToolLoopWorker::for_fallback_host(
-            provider,
-            tools_registry,
-            observer,
-            provider_name.to_string(),
-            model_name.to_string(),
-            temperature,
-            silent,
-            channel_name.to_string(),
-            multimodal_config,
-            max_tool_iterations,
-            system_prompt,
-            approval_manager,
-            self_learning,
-            memory,
-            click_at_preflight,
-        )));
-    } else {
-        host_agent.register_worker(Arc::new(ToolLoopWorker::new(
-            provider,
-            tools_registry,
-            observer,
-            provider_name.to_string(),
-            model_name.to_string(),
-            temperature,
-            silent,
-            channel_name.to_string(),
-            multimodal_config,
-            max_tool_iterations,
-            system_prompt,
-            approval_manager,
-            self_learning,
-            memory,
-            click_at_preflight,
-        )));
-    }
-    let result = host_agent
-        .run_task_with_result(full_context, user_goal)
-        .await?;
-    Ok(result.output)
+    let mut history = vec![
+        ChatMessage::system(system_prompt),
+        ChatMessage::user(full_context.to_string()),
+    ];
+    let mut tool_outcomes = Vec::new();
+    let lesson_ctx = crate::agent::lesson::LessonPersistCtx {
+        memory: memory.as_ref(),
+        user_message: user_goal,
+    };
+    let response = run_tool_call_loop(
+        provider.as_ref(),
+        &mut history,
+        tools_registry.as_ref(),
+        observer.as_ref(),
+        provider_name,
+        model_name,
+        temperature,
+        silent,
+        approval_manager.as_deref(),
+        channel_name,
+        &multimodal_config,
+        max_tool_iterations,
+        None,
+        None,
+        None,
+        &[],
+        None,
+        self_learning.then_some(&mut tool_outcomes),
+        self_learning.then_some(&lesson_ctx),
+    )
+    .await;
+    response
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn run_conversation_host_agent_single_step(
-    session_id: String,
+async fn run_conversation_turn(
     full_context: &str,
     user_goal: &str,
     shared_history: Arc<tokio::sync::Mutex<Vec<ChatMessage>>>,
@@ -4760,86 +4501,38 @@ async fn run_conversation_host_agent_single_step(
     multimodal_config: crate::config::MultimodalConfig,
     max_tool_iterations: usize,
     self_learning: bool,
-    click_at_preflight: crate::config::ClickAtPreflightMode,
 ) -> Result<String> {
-    let episode_manager =
-        EpisodeManager::load_or_new(memory.clone(), session_id, user_goal.to_string()).await?;
-    let mut host_agent = HostAgent::new(
-        Arc::new(GroundedRuntimePerceptionProvider::for_host_runtime()),
-        episode_manager,
-    );
-    host_agent.register_worker(Arc::new(ConversationToolLoopWorker::for_terminal_host(
-        Arc::clone(&shared_history),
-        Arc::clone(&provider),
-        Arc::clone(&tools_registry),
-        Arc::clone(&observer),
-        provider_name.to_string(),
-        model_name.to_string(),
+    let mut history = std::mem::take(&mut *shared_history.lock().await);
+    history.push(ChatMessage::user(full_context.to_string()));
+    let mut tool_outcomes = Vec::new();
+    let lesson_ctx = crate::agent::lesson::LessonPersistCtx {
+        memory: memory.as_ref(),
+        user_message: user_goal,
+    };
+    let response = run_tool_call_loop(
+        provider.as_ref(),
+        &mut history,
+        tools_registry.as_ref(),
+        observer.as_ref(),
+        provider_name,
+        model_name,
         temperature,
         silent,
-        approval_manager.clone(),
-        channel_name.to_string(),
-        multimodal_config.clone(),
+        approval_manager.as_deref(),
+        channel_name,
+        &multimodal_config,
         max_tool_iterations,
-        self_learning,
-        Arc::clone(&memory),
-        click_at_preflight,
-    )));
-    host_agent.register_worker(Arc::new(ConversationToolLoopWorker::for_browser_host(
-        Arc::clone(&shared_history),
-        Arc::clone(&provider),
-        Arc::clone(&tools_registry),
-        Arc::clone(&observer),
-        provider_name.to_string(),
-        model_name.to_string(),
-        temperature,
-        silent,
-        approval_manager.clone(),
-        channel_name.to_string(),
-        multimodal_config.clone(),
-        max_tool_iterations,
-        self_learning,
-        Arc::clone(&memory),
-        click_at_preflight,
-    )));
-    host_agent.register_worker(Arc::new(ConversationToolLoopWorker::for_editor_host(
-        Arc::clone(&shared_history),
-        Arc::clone(&provider),
-        Arc::clone(&tools_registry),
-        Arc::clone(&observer),
-        provider_name.to_string(),
-        model_name.to_string(),
-        temperature,
-        silent,
-        approval_manager.clone(),
-        channel_name.to_string(),
-        multimodal_config.clone(),
-        max_tool_iterations,
-        self_learning,
-        Arc::clone(&memory),
-        click_at_preflight,
-    )));
-    host_agent.register_worker(Arc::new(ConversationToolLoopWorker::for_fallback_host(
-        shared_history,
-        provider,
-        tools_registry,
-        observer,
-        provider_name.to_string(),
-        model_name.to_string(),
-        temperature,
-        silent,
-        approval_manager,
-        channel_name.to_string(),
-        multimodal_config,
-        max_tool_iterations,
-        self_learning,
-        memory,
-        click_at_preflight,
-    )));
-    let result = host_agent
-        .run_task_with_result(full_context, user_goal)
-        .await?;
-    Ok(result.output)
+        None,
+        None,
+        None,
+        &[],
+        None,
+        self_learning.then_some(&mut tool_outcomes),
+        self_learning.then_some(&lesson_ctx),
+    )
+    .await;
+    *shared_history.lock().await = history;
+    response
 }
 
 // ── CLI Entrypoint ───────────────────────────────────────────────────────
@@ -5136,7 +4829,7 @@ pub async fn run(
 
     if let Some(msg) = message {
         // Auto-save user message to memory (skip short/trivial messages)
-        if config.memory.auto_save && msg.chars().count() >= AUTOSAVE_MIN_MESSAGE_CHARS {
+        if config.memory.auto_save && should_autosave_user_message(&msg) {
             let user_key = autosave_memory_key("user_msg");
             let _ = mem
                 .store(&user_key, &msg, MemoryCategory::Conversation, None)
@@ -5169,9 +4862,7 @@ pub async fn run(
             format!("{context}[{now}] {msg}")
         };
 
-        let session_id = message_scoped_session_id("cli_single_host", &config.workspace_dir, &msg);
-        let response = run_host_agent_single_step(
-            session_id,
+        let response = run_single_turn(
             &enriched,
             &msg,
             system_prompt.clone(),
@@ -5188,7 +4879,6 @@ pub async fn run(
             config.multimodal.clone(),
             config.agent.max_tool_iterations,
             config.agent.self_learning,
-            config.gui_verification.click_at_preflight,
         )
         .await?;
 
@@ -5204,10 +4894,6 @@ pub async fn run(
             &system_prompt,
         )]));
         let shared_tools_registry = Arc::new(tools_registry);
-        let base_cli_session_id =
-            workspace_scoped_session_id("cli_interactive_host", &config.workspace_dir);
-        let mut cli_session_id = base_cli_session_id.clone();
-        let mut cli_session_resets = 0usize;
 
         loop {
             print!("> ");
@@ -5258,8 +4944,6 @@ pub async fn run(
                         history.clear();
                         history.push(ChatMessage::system(&system_prompt));
                     }
-                    cli_session_resets += 1;
-                    cli_session_id = format!("{base_cli_session_id}_reset_{cli_session_resets}");
 
                     // Clear conversation and daily memory
                     let mut cleared = 0;
@@ -5282,7 +4966,7 @@ pub async fn run(
             }
 
             // Auto-save conversation turns (skip short/trivial messages)
-            if config.memory.auto_save && user_input.chars().count() >= AUTOSAVE_MIN_MESSAGE_CHARS {
+            if config.memory.auto_save && should_autosave_user_message(&user_input) {
                 let user_key = autosave_memory_key("user_msg");
                 let _ = mem
                     .store(&user_key, &user_input, MemoryCategory::Conversation, None)
@@ -5320,8 +5004,7 @@ pub async fn run(
                 history.push(ChatMessage::user(&enriched));
             }
 
-            let response = match run_conversation_host_agent_single_step(
-                cli_session_id.clone(),
+            let response = match run_conversation_turn(
                 &enriched,
                 &user_input,
                 Arc::clone(&shared_history),
@@ -5338,7 +5021,6 @@ pub async fn run(
                 config.multimodal.clone(),
                 config.agent.max_tool_iterations,
                 config.agent.self_learning,
-                config.gui_verification.click_at_preflight,
             )
             .await
             {
@@ -5585,10 +5267,7 @@ pub async fn process_message(config: Config, message: &str) -> Result<String> {
         format!("{context}[{now}] {message}")
     };
 
-    let session_id =
-        message_scoped_session_id("channel_process_host", &config.workspace_dir, message);
-    let response = run_host_agent_single_step(
-        session_id,
+    let response = run_single_turn(
         &enriched,
         message,
         system_prompt.clone(),
@@ -5605,7 +5284,6 @@ pub async fn process_message(config: Config, message: &str) -> Result<String> {
         config.multimodal.clone(),
         config.agent.max_tool_iterations,
         config.agent.self_learning,
-        config.gui_verification.click_at_preflight,
     )
     .await?;
 
@@ -6045,102 +5723,6 @@ mod tests {
         }
     }
 
-    struct DeterministicPerceptionTool {
-        invocations: Arc<AtomicUsize>,
-        ocr_completed: bool,
-        widget_completed: bool,
-    }
-
-    impl DeterministicPerceptionTool {
-        fn new(invocations: Arc<AtomicUsize>, widget_completed: bool, ocr_completed: bool) -> Self {
-            Self {
-                invocations,
-                ocr_completed,
-                widget_completed,
-            }
-        }
-    }
-
-    #[async_trait]
-    impl Tool for DeterministicPerceptionTool {
-        fn name(&self) -> &str {
-            "perception_capture"
-        }
-
-        fn description(&self) -> &str {
-            "Returns deterministic perception payload for preflight tests"
-        }
-
-        fn parameters_schema(&self) -> serde_json::Value {
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "include_widget_tree": { "type": "boolean" },
-                    "include_ocr": { "type": "boolean" }
-                }
-            })
-        }
-
-        async fn execute(
-            &self,
-            _args: serde_json::Value,
-        ) -> anyhow::Result<crate::tools::ToolResult> {
-            self.invocations.fetch_add(1, Ordering::SeqCst);
-            let payload = serde_json::json!({
-                "screen_state": {
-                    "screenshot_path": "/tmp/perception_test.png",
-                    "widget_tree": if self.widget_completed {
-                        serde_json::json!({
-                            "id": "window_main",
-                            "role": "window",
-                            "name": "TestApp",
-                            "value": serde_json::Value::Null,
-                            "bounds": serde_json::Value::Null,
-                            "children": [],
-                        })
-                    } else {
-                        serde_json::Value::Null
-                    },
-                    "extracted_text": [],
-                },
-                "diagnostics": {
-                    "requested_modalities": 3,
-                    "completed_modalities": usize::from(self.widget_completed) + 1 + usize::from(self.ocr_completed),
-                    "modalities": {
-                        "widget_tree": {
-                            "requested": true,
-                            "completed": self.widget_completed,
-                        },
-                        "screenshot": {
-                            "requested": true,
-                            "completed": true,
-                        },
-                        "ocr": {
-                            "requested": true,
-                            "completed": self.ocr_completed,
-                            "config": {
-                                "language": "eng",
-                                "psm": 11,
-                                "oem": 1,
-                                "tessdata_dir": serde_json::Value::Null,
-                            }
-                        }
-                    },
-                    "errors": if self.widget_completed && self.ocr_completed {
-                        Vec::<String>::new()
-                    } else {
-                        vec!["OCR extraction failed: simulated".to_string()]
-                    }
-                }
-            });
-            Ok(crate::tools::ToolResult {
-                success: true,
-                output: serde_json::to_string_pretty(&payload)?,
-                error: None,
-            })
-        }
-    }
-
     #[async_trait]
     impl Tool for FailingTool {
         fn name(&self) -> &str {
@@ -6271,7 +5853,6 @@ mod tests {
             &[],
             None,
             None,
-            crate::config::ClickAtPreflightMode::default(),
             None,
         )
         .await
@@ -6321,7 +5902,6 @@ mod tests {
             &[],
             None,
             None,
-            crate::config::ClickAtPreflightMode::default(),
             None,
         )
         .await
@@ -6367,7 +5947,6 @@ mod tests {
             &[],
             None,
             None,
-            crate::config::ClickAtPreflightMode::default(),
             None,
         )
         .await
@@ -6502,7 +6081,6 @@ mod tests {
             &[],
             None,
             None,
-            crate::config::ClickAtPreflightMode::default(),
             None,
         )
         .await
@@ -6575,7 +6153,6 @@ mod tests {
             &[],
             None,
             None,
-            crate::config::ClickAtPreflightMode::default(),
             None,
         )
         .await
@@ -6635,7 +6212,6 @@ mod tests {
             &[],
             None,
             None,
-            crate::config::ClickAtPreflightMode::default(),
             None,
         )
         .await
@@ -6698,7 +6274,6 @@ mod tests {
             &[],
             None,
             None,
-            crate::config::ClickAtPreflightMode::default(),
             None,
         )
         .await
@@ -6759,7 +6334,6 @@ mod tests {
             &[],
             None,
             None,
-            crate::config::ClickAtPreflightMode::default(),
             None,
         )
         .await
@@ -6768,224 +6342,6 @@ mod tests {
         assert_eq!(result, "recovered");
         assert_eq!(failing_invocations.load(Ordering::SeqCst), 1);
         assert_eq!(recovery_invocations.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn run_tool_call_loop_blocks_click_at_without_perception_preflight() {
-        let provider = ScriptedProvider::from_text_responses(vec![
-            r#"<tool_call>
-{"name":"mac_automation","arguments":{"action":"click_at","x":10,"y":20}}
-</tool_call>"#,
-            r#"<tool_call>
-{"name":"perception_capture","arguments":{"include_widget_tree":true,"include_ocr":true}}
-</tool_call>
-<tool_call>
-{"name":"mac_automation","arguments":{"action":"click_at","x":10,"y":20}}
-</tool_call>"#,
-            r#"<tool_call>
-{"name":"mac_automation","arguments":{"action":"click_at","x":10,"y":20}}
-</tool_call>"#,
-            "done",
-        ]);
-
-        let mac_invocations = Arc::new(AtomicUsize::new(0));
-        let perception_invocations = Arc::new(AtomicUsize::new(0));
-        let tools_registry: Vec<Box<dyn Tool>> = vec![
-            Box::new(CountingTool::new(
-                "mac_automation",
-                Arc::clone(&mac_invocations),
-            )),
-            Box::new(DeterministicPerceptionTool::new(
-                Arc::clone(&perception_invocations),
-                true,
-                true,
-            )),
-        ];
-
-        let mut history = vec![
-            ChatMessage::system("test-system"),
-            ChatMessage::user("click after grounding"),
-        ];
-        let observer = NoopObserver;
-
-        let result = run_tool_call_loop(
-            &provider,
-            &mut history,
-            &tools_registry,
-            &observer,
-            "mock-provider",
-            "mock-model",
-            0.0,
-            true,
-            None,
-            "cli",
-            &crate::config::MultimodalConfig::default(),
-            8,
-            None,
-            None,
-            None,
-            &[],
-            None,
-            None,
-            crate::config::ClickAtPreflightMode::WidgetAndOcr,
-            None,
-        )
-        .await
-        .expect("loop should recover once perception preflight is provided");
-
-        assert_eq!(result, "done");
-        assert_eq!(
-            mac_invocations.load(Ordering::SeqCst),
-            1,
-            "mac_automation click_at should execute only after preflight"
-        );
-        assert_eq!(perception_invocations.load(Ordering::SeqCst), 1);
-
-        let tool_results = history
-            .iter()
-            .find(|msg| msg.role == "user" && msg.content.starts_with("[Tool results]"))
-            .expect("tool results should be present");
-        assert!(tool_results
-            .content
-            .contains("Blocked by runtime policy: call perception_capture"));
-    }
-
-    #[tokio::test]
-    async fn run_tool_call_loop_requires_perception_preflight_args() {
-        let provider = ScriptedProvider::from_text_responses(vec![
-            r#"<tool_call>
-{"name":"perception_capture","arguments":{"include_widget_tree":true,"include_ocr":false}}
-</tool_call>"#,
-            r#"<tool_call>
-{"name":"mac_automation","arguments":{"action":"click_at","x":10,"y":20}}
-</tool_call>"#,
-            r#"<tool_call>
-{"name":"perception_capture","arguments":{"include_widget_tree":true,"include_ocr":true}}
-</tool_call>"#,
-            "done",
-        ]);
-
-        let mac_invocations = Arc::new(AtomicUsize::new(0));
-        let perception_invocations = Arc::new(AtomicUsize::new(0));
-        let tools_registry: Vec<Box<dyn Tool>> = vec![
-            Box::new(CountingTool::new(
-                "mac_automation",
-                Arc::clone(&mac_invocations),
-            )),
-            Box::new(DeterministicPerceptionTool::new(
-                Arc::clone(&perception_invocations),
-                true,
-                true,
-            )),
-        ];
-
-        let mut history = vec![
-            ChatMessage::system("test-system"),
-            ChatMessage::user("click after grounding"),
-        ];
-        let observer = NoopObserver;
-
-        let result = run_tool_call_loop(
-            &provider,
-            &mut history,
-            &tools_registry,
-            &observer,
-            "mock-provider",
-            "mock-model",
-            0.0,
-            true,
-            None,
-            "cli",
-            &crate::config::MultimodalConfig::default(),
-            8,
-            None,
-            None,
-            None,
-            &[],
-            None,
-            None,
-            crate::config::ClickAtPreflightMode::WidgetAndOcr,
-            None,
-        )
-        .await
-        .expect("loop should complete");
-
-        assert_eq!(result, "done");
-        assert_eq!(
-            mac_invocations.load(Ordering::SeqCst),
-            0,
-            "click_at should remain blocked when include_ocr is not enabled in preflight"
-        );
-        assert_eq!(perception_invocations.load(Ordering::SeqCst), 2);
-    }
-
-    #[tokio::test]
-    async fn run_tool_call_loop_requires_successful_perception_modalities() {
-        let provider = ScriptedProvider::from_text_responses(vec![
-            r#"<tool_call>
-{"name":"perception_capture","arguments":{"include_widget_tree":true,"include_ocr":true}}
-</tool_call>"#,
-            r#"<tool_call>
-{"name":"mac_automation","arguments":{"action":"click_at","x":10,"y":20}}
-</tool_call>"#,
-            r#"<tool_call>
-{"name":"perception_capture","arguments":{"include_widget_tree":true,"include_ocr":true}}
-</tool_call>"#,
-            "done",
-        ]);
-
-        let mac_invocations = Arc::new(AtomicUsize::new(0));
-        let perception_invocations = Arc::new(AtomicUsize::new(0));
-        let tools_registry: Vec<Box<dyn Tool>> = vec![
-            Box::new(CountingTool::new(
-                "mac_automation",
-                Arc::clone(&mac_invocations),
-            )),
-            Box::new(DeterministicPerceptionTool::new(
-                Arc::clone(&perception_invocations),
-                true,
-                false,
-            )),
-        ];
-
-        let mut history = vec![
-            ChatMessage::system("test-system"),
-            ChatMessage::user("click after grounding"),
-        ];
-        let observer = NoopObserver;
-
-        let result = run_tool_call_loop(
-            &provider,
-            &mut history,
-            &tools_registry,
-            &observer,
-            "mock-provider",
-            "mock-model",
-            0.0,
-            true,
-            None,
-            "cli",
-            &crate::config::MultimodalConfig::default(),
-            8,
-            None,
-            None,
-            None,
-            &[],
-            None,
-            None,
-            crate::config::ClickAtPreflightMode::WidgetAndOcr,
-            None,
-        )
-        .await
-        .expect("loop should complete");
-
-        assert_eq!(result, "done");
-        assert_eq!(
-            mac_invocations.load(Ordering::SeqCst),
-            0,
-            "click_at should remain blocked when perception modalities are incomplete"
-        );
-        assert_eq!(perception_invocations.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -7568,24 +6924,6 @@ Tail"#;
     }
 
     #[test]
-    fn build_execution_checkpoint_note_guides_gui_click_recovery() {
-        let note = build_execution_checkpoint_note(&[ExecutionCheckpointItem {
-            tool_name: "mac_automation".into(),
-            arguments: serde_json::json!({
-                "action": "run_applescript",
-                "script": "tell application \"System Events\" to click button 1 of window 1"
-            }),
-            success: false,
-            output: "Error: System Events got an error: Can't get button 1 of window 1".into(),
-        }])
-        .expect("checkpoint note should be generated");
-
-        assert!(note.contains("Failed steps: mac_automation [gui_element_not_found]"));
-        assert!(note.contains("action=click_at"));
-        assert!(note.contains("accessibility tree"));
-    }
-
-    #[test]
     fn tools_to_openai_format_produces_valid_schema() {
         use crate::security::SecurityPolicy;
         let security = Arc::new(SecurityPolicy::from_config(
@@ -7673,6 +7011,23 @@ Tail"#;
         assert!(history[1].content.contains("Compaction summary"));
         assert!(history[2].content.contains("recent 1"));
         assert!(history[3].content.contains("recent 2"));
+    }
+
+    #[test]
+    fn autosave_skips_scheduled_prompts_and_short_messages() {
+        assert!(should_autosave_user_message(
+            "Remind me to call the bank tomorrow"
+        ));
+        assert!(!should_autosave_user_message("ok thanks"));
+        assert!(!should_autosave_user_message(
+            "[Heartbeat Task] Check Gmail for unread mail"
+        ));
+        assert!(!should_autosave_user_message(
+            "[cron:abc morning-brief] Morning brief please"
+        ));
+        assert!(!should_autosave_user_message(
+            "[pr-review] A review of pull request was requested"
+        ));
     }
 
     #[test]
@@ -8333,7 +7688,7 @@ Let me check the result."#;
             "Native prompt must list tool names"
         );
         assert!(
-            system_prompt.contains("## Your Task"),
+            system_prompt.contains("## Execution Loop"),
             "Native prompt should contain task instructions"
         );
     }
@@ -8570,128 +7925,38 @@ Let me check the result."#;
         assert!(parsed.get("reasoning_content").is_none());
     }
 
-    // ── ClickAtPreflightMode variant tests ────────────────────────────────
-
     #[test]
-    fn preflight_none_mode_always_allows() {
-        use crate::config::ClickAtPreflightMode;
-        let args = serde_json::json!({});
-        assert!(perception_capture_requests_required_modalities(
-            &args,
-            ClickAtPreflightMode::None
+    fn duplicate_only_round_needs_every_call_seen() {
+        let call = |name: &str, command: &str| ParsedToolCall {
+            name: name.into(),
+            arguments: serde_json::json!({ "command": command }),
+            tool_call_id: None,
+        };
+        let mut seen = HashSet::new();
+        seen.insert(tool_call_signature(
+            "shell",
+            &serde_json::json!({ "command": "gh issue view 1" }),
         ));
-        assert!(perception_capture_completed_required_modalities(
-            "{}",
-            ClickAtPreflightMode::None
+
+        assert!(is_duplicate_only_round(
+            &[call("shell", "gh issue view 1")],
+            &seen
         ));
-        assert!(perception_capture_satisfies_preflight_requirements(
-            &args,
-            "{}",
-            ClickAtPreflightMode::None
+        assert!(!is_duplicate_only_round(
+            &[
+                call("shell", "gh issue view 1"),
+                call("shell", "gh repo list")
+            ],
+            &seen
         ));
+        assert!(!is_duplicate_only_round(&[], &seen));
     }
 
     #[test]
-    fn preflight_widget_only_requires_widget_tree_arg() {
-        use crate::config::ClickAtPreflightMode;
-        let with_widget = serde_json::json!({"include_widget_tree": true});
-        let without_widget = serde_json::json!({"include_widget_tree": false});
-        assert!(perception_capture_requests_required_modalities(
-            &with_widget,
-            ClickAtPreflightMode::WidgetOnly
-        ));
-        assert!(!perception_capture_requests_required_modalities(
-            &without_widget,
-            ClickAtPreflightMode::WidgetOnly
-        ));
-    }
-
-    #[test]
-    fn preflight_widget_and_ocr_requires_both_args() {
-        use crate::config::ClickAtPreflightMode;
-        let both = serde_json::json!({"include_widget_tree": true, "include_ocr": true});
-        let widget_only = serde_json::json!({"include_widget_tree": true, "include_ocr": false});
-        let ocr_only = serde_json::json!({"include_widget_tree": false, "include_ocr": true});
-        assert!(perception_capture_requests_required_modalities(
-            &both,
-            ClickAtPreflightMode::WidgetAndOcr
-        ));
-        assert!(!perception_capture_requests_required_modalities(
-            &widget_only,
-            ClickAtPreflightMode::WidgetAndOcr
-        ));
-        assert!(!perception_capture_requests_required_modalities(
-            &ocr_only,
-            ClickAtPreflightMode::WidgetAndOcr
-        ));
-    }
-
-    #[test]
-    fn preflight_widget_only_completed_uses_diagnostics_flag() {
-        use crate::config::ClickAtPreflightMode;
-        let completed = r#"{"diagnostics":{"modalities":{"widget_tree":{"completed":true}}}}"#;
-        let not_completed = r#"{"diagnostics":{"modalities":{"widget_tree":{"completed":false}}}}"#;
-        assert!(perception_capture_completed_required_modalities(
-            completed,
-            ClickAtPreflightMode::WidgetOnly
-        ));
-        assert!(!perception_capture_completed_required_modalities(
-            not_completed,
-            ClickAtPreflightMode::WidgetOnly
-        ));
-    }
-
-    #[test]
-    fn preflight_widget_and_ocr_completed_requires_both_diagnostics() {
-        use crate::config::ClickAtPreflightMode;
-        let both_done = r#"{"diagnostics":{"modalities":{"widget_tree":{"completed":true},"ocr":{"completed":true}}}}"#;
-        let widget_done_ocr_not = r#"{"diagnostics":{"modalities":{"widget_tree":{"completed":true},"ocr":{"completed":false}}}}"#;
-        assert!(perception_capture_completed_required_modalities(
-            both_done,
-            ClickAtPreflightMode::WidgetAndOcr
-        ));
-        assert!(!perception_capture_completed_required_modalities(
-            widget_done_ocr_not,
-            ClickAtPreflightMode::WidgetAndOcr
-        ));
-    }
-
-    #[test]
-    fn preflight_satisfies_combines_args_and_output() {
-        use crate::config::ClickAtPreflightMode;
-        let args = serde_json::json!({"include_widget_tree": true});
-        let good_output = r#"{"diagnostics":{"modalities":{"widget_tree":{"completed":true}}}}"#;
-        let bad_output = r#"{"diagnostics":{"modalities":{"widget_tree":{"completed":false}}}}"#;
-        assert!(perception_capture_satisfies_preflight_requirements(
-            &args,
-            good_output,
-            ClickAtPreflightMode::WidgetOnly
-        ));
-        assert!(!perception_capture_satisfies_preflight_requirements(
-            &args,
-            bad_output,
-            ClickAtPreflightMode::WidgetOnly
-        ));
-    }
-
-    #[test]
-    fn preflight_widget_only_completed_falls_back_to_screen_state() {
-        use crate::config::ClickAtPreflightMode;
-        let no_diagnostics = r#"{"screen_state":{"widget_tree":{"root":{}}}}"#;
-        assert!(perception_capture_completed_required_modalities(
-            no_diagnostics,
-            ClickAtPreflightMode::WidgetOnly
-        ));
-    }
-
-    #[test]
-    fn preflight_widget_only_blocked_by_widget_error() {
-        use crate::config::ClickAtPreflightMode;
-        let with_error = r#"{"screen_state":{"widget_tree":{"root":{}}},"diagnostics":{"errors":["Widget tree capture failed: timeout"]}}"#;
-        assert!(!perception_capture_completed_required_modalities(
-            with_error,
-            ClickAtPreflightMode::WidgetOnly
-        ));
+    fn strip_task_plans_hides_plans_from_the_reply() {
+        let text = "<plan>\n- [ ] Read\n</plan>The bulb is on.\n<plan>- [x] Read</plan>";
+        assert_eq!(strip_task_plans(text), "The bulb is on.");
+        assert_eq!(strip_task_plans("No plan here."), "No plan here.");
     }
 
     #[test]

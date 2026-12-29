@@ -1,91 +1,21 @@
-# Gloamy Documentation Hub
+# Gloamy documentation
 
-This page is the primary entry point for the documentation system.
+New here? Start with the [quick start](../README.md#quick-start).
 
-Last refreshed: **February 21, 2026**.
-
-Localization index: [i18n/README.md](i18n/README.md).
-
-## Start Here
-
-| I want to… | Read this |
+| Folder | What is in it |
 |---|---|
-| Install and run Gloamy quickly | [README.md (Quick Start)](../README.md#quick-start) |
-| Understand the full feature set | [feature-overview.md](feature-overview.md) |
-| Bootstrap in one command | [one-click-bootstrap.md](one-click-bootstrap.md) |
-| Update or uninstall on macOS | [getting-started/macos-update-uninstall.md](getting-started/macos-update-uninstall.md) |
-| Find commands by task | [commands-reference.md](commands-reference.md) |
-| Check config defaults and keys quickly | [config-reference.md](config-reference.md) |
-| Configure custom providers/endpoints | [custom-providers.md](custom-providers.md) |
-| Configure Z.AI / GLM provider | [zai-glm-setup.md](zai-glm-setup.md) |
-| Use LangGraph integration patterns | [langgraph-integration.md](langgraph-integration.md) |
-| Operate runtime (day-2 runbook) | [operations-runbook.md](operations-runbook.md) |
-| Run the agent and web UI in Docker | [docker-deployment.md](docker-deployment.md) |
-| Troubleshoot install/runtime/channel issues | [troubleshooting.md](troubleshooting.md) |
-| Run Matrix encrypted-room setup and diagnostics | [matrix-e2ee-guide.md](matrix-e2ee-guide.md) |
-| Browse docs by category | [SUMMARY.md](SUMMARY.md) |
-| See project PR/issue docs snapshot | [project-triage-snapshot-2026-02-18.md](project-triage-snapshot-2026-02-18.md) |
+| [`getting-started/`](getting-started/README.md) | Install, update, first setup and a tour of the features |
+| [`reference/`](reference/README.md) | Every command, config key, provider, channel and tool |
+| [`operations/`](operations/README.md) | Running it day to day: service, Docker, network, releases, troubleshooting |
+| [`security/`](security/README.md) | How access is limited, and proposals for more |
+| [`hardware/`](hardware/README.md) | Boards, wiring and the peripheral design |
+| [`sop/`](sop/README.md) | Standard operating procedures the agent can follow |
+| [`contributing/`](contributing/README.md) | Pull requests, review, CI and architecture decisions |
+| [`datasheets/`](datasheets) | Board data the agent can look up |
 
-## Quick Decision Tree (10 seconds)
+## Most used
 
-- Need first-time setup or install? → [getting-started/README.md](getting-started/README.md)
-- Need exact CLI/config keys? → [reference/README.md](reference/README.md)
-- Need production/service operations? → [operations/README.md](operations/README.md)
-- Seeing failures or regressions? → [troubleshooting.md](troubleshooting.md)
-- Working on security hardening or roadmap? → [security/README.md](security/README.md)
-- Working with boards/peripherals? → [hardware/README.md](hardware/README.md)
-- Contributing/reviewing/CI workflow? → [pr-workflow.md](pr-workflow.md)
-- Want the full map? → [SUMMARY.md](SUMMARY.md)
-
-## Collections (Recommended)
-
-- Getting started: [getting-started/README.md](getting-started/README.md)
-- Reference catalogs: [reference/README.md](reference/README.md)
-- Feature overview: [feature-overview.md](feature-overview.md)
-- Operations & deployment: [operations/README.md](operations/README.md)
-- Security docs: [security/README.md](security/README.md)
-- Hardware/peripherals: [hardware/README.md](hardware/README.md)
-- Contributing/CI: [pr-workflow.md](pr-workflow.md)
-- Project snapshots: [project/README.md](project/README.md)
-
-## By Audience
-
-### Users / Operators
-
-- [commands-reference.md](commands-reference.md) — command lookup by workflow
-- [providers-reference.md](providers-reference.md) — provider IDs, aliases, credential env vars
-- [channels-reference.md](channels-reference.md) — channel capabilities and setup paths
-- [matrix-e2ee-guide.md](matrix-e2ee-guide.md) — Matrix encrypted-room (E2EE) setup and no-response diagnostics
-- [config-reference.md](config-reference.md) — high-signal config keys and secure defaults
-- [custom-providers.md](custom-providers.md) — custom provider/base URL integration templates
-- [zai-glm-setup.md](zai-glm-setup.md) — Z.AI/GLM setup and endpoint matrix
-- [langgraph-integration.md](langgraph-integration.md) — fallback integration for model/tool-calling edge cases
-- [operations-runbook.md](operations-runbook.md) — day-2 runtime operations and rollback flow
-- [docker-deployment.md](docker-deployment.md) — Docker images and the Compose stack (daemon + web UI)
-- [troubleshooting.md](troubleshooting.md) — common failure signatures and recovery steps
-
-### Contributors / Maintainers
-
-- [pr-workflow.md](pr-workflow.md)
-- [reviewer-playbook.md](reviewer-playbook.md)
-- [ci-map.md](ci-map.md)
-
-### Security / Reliability
-
-> Note: this area includes proposal/roadmap docs. For current behavior, start with [config-reference.md](config-reference.md), [operations-runbook.md](operations-runbook.md), and [troubleshooting.md](troubleshooting.md).
-
-- [security/README.md](security/README.md)
-- [agnostic-security.md](agnostic-security.md)
-- [frictionless-security.md](frictionless-security.md)
-- [sandboxing.md](sandboxing.md)
-- [audit-logging.md](audit-logging.md)
-- [resource-limits.md](resource-limits.md)
-- [security-roadmap.md](security-roadmap.md)
-
-## System Navigation & Governance
-
-- Unified TOC: [SUMMARY.md](SUMMARY.md)
-- Docs structure map (language/part/function): [structure/README.md](structure/README.md)
-- Documentation inventory/classification: [docs-inventory.md](docs-inventory.md)
-- i18n docs index: [i18n/README.md](i18n/README.md)
-- Project triage snapshot: [project-triage-snapshot-2026-02-18.md](project-triage-snapshot-2026-02-18.md)
+- [Commands](reference/commands.md)
+- [Configuration](reference/config.md)
+- [Providers](reference/providers.md)
+- [Troubleshooting](operations/troubleshooting.md)

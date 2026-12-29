@@ -6,9 +6,9 @@ This section mixes current hardening guidance and proposal/roadmap documents.
 
 For current runtime behavior, start here:
 
-- Config reference: [../config-reference.md](../config-reference.md)
-- Operations runbook: [../operations-runbook.md](../operations-runbook.md)
-- Troubleshooting: [../troubleshooting.md](../troubleshooting.md)
+- Config reference: [../reference/config.md](../reference/config.md)
+- Operations runbook: [../operations/runbook.md](../operations/runbook.md)
+- Troubleshooting: [../operations/troubleshooting.md](../operations/troubleshooting.md)
 
 The autonomy config reference documents the runtime-updatable command allowlist and other policy knobs.
 
@@ -16,9 +16,9 @@ The autonomy config reference documents the runtime-updatable command allowlist 
 
 The following docs are explicitly proposal-oriented and may include hypothetical CLI/config examples:
 
-- [../agnostic-security.md](../agnostic-security.md)
-- [../frictionless-security.md](../frictionless-security.md)
-- [../sandboxing.md](../sandboxing.md)
-- [../resource-limits.md](../resource-limits.md)
-- [../audit-logging.md](../audit-logging.md)
-- [../security-roadmap.md](../security-roadmap.md)
+- [proposals/agnostic-security.md](proposals/agnostic-security.md)
+- [proposals/frictionless-security.md](proposals/frictionless-security.md)
+- [proposals/sandboxing.md](proposals/sandboxing.md)
+- [proposals/resource-limits.md](proposals/resource-limits.md)
+- [proposals/audit-logging.md](proposals/audit-logging.md)
+- [proposals/roadmap.md](proposals/roadmap.md)

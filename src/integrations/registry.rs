@@ -22,30 +22,6 @@ pub fn all_integrations() -> Vec<IntegrationEntry> {
             },
         },
         IntegrationEntry {
-            name: "Discord",
-            description: "Servers, channels & DMs",
-            category: IntegrationCategory::Chat,
-            status_fn: |c| {
-                if c.channels_config.discord.is_some() {
-                    IntegrationStatus::Active
-                } else {
-                    IntegrationStatus::Available
-                }
-            },
-        },
-        IntegrationEntry {
-            name: "Slack",
-            description: "Workspace apps via Web API",
-            category: IntegrationCategory::Chat,
-            status_fn: |c| {
-                if c.channels_config.slack.is_some() {
-                    IntegrationStatus::Active
-                } else {
-                    IntegrationStatus::Available
-                }
-            },
-        },
-        IntegrationEntry {
             name: "Webhooks",
             description: "HTTP endpoint for triggers",
             category: IntegrationCategory::Chat,
@@ -70,50 +46,8 @@ pub fn all_integrations() -> Vec<IntegrationEntry> {
             },
         },
         IntegrationEntry {
-            name: "Signal",
-            description: "Privacy-focused via signal-cli",
-            category: IntegrationCategory::Chat,
-            status_fn: |c| {
-                if c.channels_config.signal.is_some() {
-                    IntegrationStatus::Active
-                } else {
-                    IntegrationStatus::Available
-                }
-            },
-        },
-        IntegrationEntry {
-            name: "iMessage",
-            description: "macOS AppleScript bridge",
-            category: IntegrationCategory::Chat,
-            status_fn: |c| {
-                if c.channels_config.imessage.is_some() {
-                    IntegrationStatus::Active
-                } else {
-                    IntegrationStatus::Available
-                }
-            },
-        },
-        IntegrationEntry {
             name: "Microsoft Teams",
             description: "Enterprise chat support",
-            category: IntegrationCategory::Chat,
-            status_fn: |_| IntegrationStatus::ComingSoon,
-        },
-        IntegrationEntry {
-            name: "Matrix",
-            description: "Matrix protocol (Element)",
-            category: IntegrationCategory::Chat,
-            status_fn: |c| {
-                if c.channels_config.matrix.is_some() {
-                    IntegrationStatus::Active
-                } else {
-                    IntegrationStatus::Available
-                }
-            },
-        },
-        IntegrationEntry {
-            name: "Nostr",
-            description: "Decentralized DMs (NIP-04)",
             category: IntegrationCategory::Chat,
             status_fn: |_| IntegrationStatus::ComingSoon,
         },
@@ -124,40 +58,10 @@ pub fn all_integrations() -> Vec<IntegrationEntry> {
             status_fn: |_| IntegrationStatus::ComingSoon,
         },
         IntegrationEntry {
-            name: "Nextcloud Talk",
-            description: "Self-hosted Nextcloud chat",
-            category: IntegrationCategory::Chat,
-            status_fn: |_| IntegrationStatus::ComingSoon,
-        },
-        IntegrationEntry {
             name: "Zalo",
             description: "Zalo Bot API",
             category: IntegrationCategory::Chat,
             status_fn: |_| IntegrationStatus::ComingSoon,
-        },
-        IntegrationEntry {
-            name: "DingTalk",
-            description: "DingTalk Stream Mode",
-            category: IntegrationCategory::Chat,
-            status_fn: |c| {
-                if c.channels_config.dingtalk.is_some() {
-                    IntegrationStatus::Active
-                } else {
-                    IntegrationStatus::Available
-                }
-            },
-        },
-        IntegrationEntry {
-            name: "QQ Official",
-            description: "Tencent QQ Bot SDK",
-            category: IntegrationCategory::Chat,
-            status_fn: |c| {
-                if c.channels_config.qq.is_some() {
-                    IntegrationStatus::Active
-                } else {
-                    IntegrationStatus::Available
-                }
-            },
         },
         // ── AI Models ───────────────────────────────────────────
         IntegrationEntry {
@@ -693,31 +597,6 @@ pub fn all_integrations() -> Vec<IntegrationEntry> {
             status_fn: |_| IntegrationStatus::ComingSoon,
         },
         IntegrationEntry {
-            name: "Email",
-            description: "IMAP/SMTP email channel",
-            category: IntegrationCategory::Social,
-            status_fn: |c| {
-                if c.channels_config.email.is_some() {
-                    IntegrationStatus::Active
-                } else {
-                    IntegrationStatus::Available
-                }
-            },
-        },
-        // ── Platforms ───────────────────────────────────────────
-        IntegrationEntry {
-            name: "macOS",
-            description: "Native support + AppleScript",
-            category: IntegrationCategory::Platform,
-            status_fn: |_| {
-                if cfg!(target_os = "macos") {
-                    IntegrationStatus::Active
-                } else {
-                    IntegrationStatus::Available
-                }
-            },
-        },
-        IntegrationEntry {
             name: "Linux",
             description: "Native support",
             category: IntegrationCategory::Platform,
@@ -737,13 +616,13 @@ pub fn all_integrations() -> Vec<IntegrationEntry> {
         },
         IntegrationEntry {
             name: "iOS",
-            description: "Chat via Telegram/Discord",
+            description: "Chat via Telegram",
             category: IntegrationCategory::Platform,
             status_fn: |_| IntegrationStatus::Available,
         },
         IntegrationEntry {
             name: "Android",
-            description: "Chat via Telegram/Discord",
+            description: "Chat via Telegram",
             category: IntegrationCategory::Platform,
             status_fn: |_| IntegrationStatus::Available,
         },
@@ -753,7 +632,7 @@ pub fn all_integrations() -> Vec<IntegrationEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::schema::{IMessageConfig, MatrixConfig, StreamMode, TelegramConfig};
+    use crate::config::schema::{StreamMode, TelegramConfig};
     use crate::config::Config;
 
     #[test]
@@ -838,59 +717,10 @@ mod tests {
     }
 
     #[test]
-    fn imessage_active_when_configured() {
-        let mut config = Config::default();
-        config.channels_config.imessage = Some(IMessageConfig {
-            allowed_contacts: vec!["*".into()],
-        });
-        let entries = all_integrations();
-        let im = entries.iter().find(|e| e.name == "iMessage").unwrap();
-        assert!(matches!((im.status_fn)(&config), IntegrationStatus::Active));
-    }
-
-    #[test]
-    fn imessage_available_when_not_configured() {
-        let config = Config::default();
-        let entries = all_integrations();
-        let im = entries.iter().find(|e| e.name == "iMessage").unwrap();
-        assert!(matches!(
-            (im.status_fn)(&config),
-            IntegrationStatus::Available
-        ));
-    }
-
-    #[test]
-    fn matrix_active_when_configured() {
-        let mut config = Config::default();
-        config.channels_config.matrix = Some(MatrixConfig {
-            homeserver: "https://m.org".into(),
-            access_token: "tok".into(),
-            user_id: None,
-            device_id: None,
-            room_id: "!r:m".into(),
-            allowed_users: vec![],
-        });
-        let entries = all_integrations();
-        let mx = entries.iter().find(|e| e.name == "Matrix").unwrap();
-        assert!(matches!((mx.status_fn)(&config), IntegrationStatus::Active));
-    }
-
-    #[test]
-    fn matrix_available_when_not_configured() {
-        let config = Config::default();
-        let entries = all_integrations();
-        let mx = entries.iter().find(|e| e.name == "Matrix").unwrap();
-        assert!(matches!(
-            (mx.status_fn)(&config),
-            IntegrationStatus::Available
-        ));
-    }
-
-    #[test]
     fn coming_soon_integrations_stay_coming_soon() {
         let config = Config::default();
         let entries = all_integrations();
-        for name in ["Nostr", "Spotify", "Home Assistant"] {
+        for name in ["Spotify", "Home Assistant"] {
             let entry = entries.iter().find(|e| e.name == name).unwrap();
             assert!(
                 matches!((entry.status_fn)(&config), IntegrationStatus::ComingSoon),
@@ -911,17 +741,6 @@ mod tests {
     }
 
     #[test]
-    fn email_available_when_not_configured() {
-        let config = Config::default();
-        let entries = all_integrations();
-        let email = entries.iter().find(|e| e.name == "Email").unwrap();
-        assert!(matches!(
-            (email.status_fn)(&config),
-            IntegrationStatus::Available
-        ));
-    }
-
-    #[test]
     fn shell_and_filesystem_always_active() {
         let config = Config::default();
         let entries = all_integrations();
@@ -931,19 +750,6 @@ mod tests {
                 matches!((entry.status_fn)(&config), IntegrationStatus::Active),
                 "{name} should always be Active"
             );
-        }
-    }
-
-    #[test]
-    fn macos_active_on_macos() {
-        let config = Config::default();
-        let entries = all_integrations();
-        let macos = entries.iter().find(|e| e.name == "macOS").unwrap();
-        let status = (macos.status_fn)(&config);
-        if cfg!(target_os = "macos") {
-            assert!(matches!(status, IntegrationStatus::Active));
-        } else {
-            assert!(matches!(status, IntegrationStatus::Available));
         }
     }
 

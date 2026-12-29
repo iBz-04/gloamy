@@ -1,0 +1,80 @@
+# Feature Overview
+
+This page gives a high-level map of what Gloamy can do beyond authentication.
+
+## Core Product Areas
+
+### CLI and onboarding
+
+Gloamy provides a Rust-first CLI for first-time setup, direct agent sessions, daemon mode, and operational commands.
+
+Typical entry points:
+
+- `gloamy onboard` — guided setup and workspace initialization
+- `gloamy agent` — direct interactive or one-shot chat sessions
+- `gloamy daemon` — long-running runtime for channels and gateway services
+- `gloamy gateway` — local HTTP/WebSocket gateway for external integrations
+
+### Providers
+
+Gloamy supports multiple model providers and provider styles:
+
+- direct providers such as OpenAI, Anthropic, Gemini, Groq, Mistral, DeepSeek, Venice, GLM, and Qwen
+- local engines: anet, Ollama, llama.cpp, vLLM, SGLang, LM Studio and Osaurus
+- OpenAI-compatible custom endpoints
+- subscription-style auth flows for supported providers
+- profile-based switching when you want separate credentials for different tasks
+
+### Channels
+
+The runtime can stay online and interact through messaging channels: Telegram and WhatsApp, plus a generic webhook.
+
+Channel setup is stored in config, and the daemon uses that configuration at runtime.
+
+### Tools and automation
+
+Gloamy can run tools and scripts on your machine or online, with explicit permissions and policy boundaries.
+
+Common capability groups include:
+
+- shell execution
+- browser automation
+- file and workspace access
+- memory and retrieval tooling
+
+### Memory
+
+Gloamy supports local-first memory backends for persistence and retrieval, including:
+
+- SQLite
+- Markdown
+- Lucid
+- PostgreSQL
+- no-op memory
+
+### Security and runtime control
+
+Gloamy is designed to fail closed where practical.
+
+Important security and runtime properties include:
+
+- localhost-first gateway binding by default
+- explicit pairing for gateway auth flows
+- workspace-scoped file access
+- deny-by-default channel allowlists
+- explicit policy for tool and command execution
+
+### Hardware and peripherals
+
+Gloamy also includes hardware/peripheral integration paths for boards and device workflows.
+
+These are documented separately because they are a distinct subsystem with different setup and safety constraints.
+
+## Best entry points
+
+- Quick start: [`../../README.md`](../../README.md)
+- Command lookup: [`../reference/commands.md`](../reference/commands.md)
+- Provider details: [`../reference/providers.md`](../reference/providers.md)
+- Channel details: [`../reference/channels.md`](../reference/channels.md)
+- Config details: [`../reference/config.md`](../reference/config.md)
+- Docs hub: [`README.md`](../README.md)

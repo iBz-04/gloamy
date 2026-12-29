@@ -1,4 +1,4 @@
-//! GUI verification layer for browser and mac_automation tools.
+//! GUI verification layer for the browser tool.
 //!
 //! This module implements the `precheck -> execute -> observe -> verify` contract
 //! for mutating GUI actions. It evaluates [`GuiExpectation`] templates against
@@ -499,14 +499,6 @@ pub fn classify_reversibility(
             "press" | "key_press" | "key_type" => classify_keypress_reversibility(args),
             "close" => ReversibilityLevel::PartiallyReversible,
             "mouse_click" | "mouse_drag" => ReversibilityLevel::Unknown,
-            _ => ReversibilityLevel::Unknown,
-        },
-        "mac_automation" => match action {
-            "launch_app" | "activate_app" => ReversibilityLevel::Reversible,
-            "run_applescript" => classify_applescript_reversibility(args),
-            "move_mouse" => ReversibilityLevel::Reversible,
-            "click_at" => ReversibilityLevel::PartiallyReversible,
-            "read_focused_element" | "hit_test" => ReversibilityLevel::Reversible,
             _ => ReversibilityLevel::Unknown,
         },
         _ => ReversibilityLevel::Unknown,
@@ -1482,44 +1474,6 @@ fn classify_keypress_reversibility(args: &Value) -> ReversibilityLevel {
     }
 }
 
-fn classify_applescript_reversibility(args: &Value) -> ReversibilityLevel {
-    let script = args
-        .get("script")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned)
-        .or_else(|| {
-            args.get("script_lines")
-                .and_then(Value::as_array)
-                .map(|lines| {
-                    lines
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-        })
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-
-    if script.is_empty() {
-        return ReversibilityLevel::Unknown;
-    }
-
-    if ["delete", "remove", "empty trash", "send", "click menu item"]
-        .iter()
-        .any(|needle| script.contains(needle))
-    {
-        ReversibilityLevel::Irreversible
-    } else if ["keystroke return", "key code 36", "confirm", "save"]
-        .iter()
-        .any(|needle| script.contains(needle))
-    {
-        ReversibilityLevel::PartiallyReversible
-    } else {
-        ReversibilityLevel::Unknown
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2090,8 +2044,6 @@ mod tests {
         let config = GuiVerificationConfig {
             approval_gate: GuiApprovalGate::Always,
             approval_threshold: GuiApprovalThreshold::Unknown,
-            approval_timeout_secs: 30,
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         };
         assert!(needs_gui_approval(
             &config,
@@ -2120,8 +2072,6 @@ mod tests {
         let config = GuiVerificationConfig {
             approval_gate: GuiApprovalGate::Always,
             approval_threshold: GuiApprovalThreshold::PartiallyReversible,
-            approval_timeout_secs: 30,
-            click_at_preflight: crate::config::ClickAtPreflightMode::default(),
         };
         assert!(needs_gui_approval(
             &config,
@@ -2364,37 +2314,6 @@ mod tests {
         assert_eq!(
             describe_expectation(&expectation),
             "front window elements matching role 'AXImage', description containing 'thumbnail' increase by at least 1"
-        );
-    }
-
-    #[test]
-    fn classify_reversibility_click_at_partially_reversible() {
-        let args = json!({"x": 100, "y": 200});
-        assert_eq!(
-            classify_reversibility("mac_automation", "click_at", &args, &[]),
-            ReversibilityLevel::PartiallyReversible
-        );
-    }
-
-    #[test]
-    fn classify_reversibility_move_mouse_reversible() {
-        let args = json!({"x": 100, "y": 200});
-        assert_eq!(
-            classify_reversibility("mac_automation", "move_mouse", &args, &[]),
-            ReversibilityLevel::Reversible
-        );
-    }
-
-    #[test]
-    fn classify_reversibility_read_actions_reversible() {
-        let args = json!({});
-        assert_eq!(
-            classify_reversibility("mac_automation", "read_focused_element", &args, &[]),
-            ReversibilityLevel::Reversible
-        );
-        assert_eq!(
-            classify_reversibility("mac_automation", "hit_test", &args, &[]),
-            ReversibilityLevel::Reversible
         );
     }
 

@@ -11,7 +11,6 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::process::Command;
 
 // ── Types ────────────────────────────────────────────────────────
 
@@ -237,22 +236,16 @@ impl ApprovalManager {
         prompt_cli_interactive(request)
     }
 
-    /// Request approval for a GUI action, using CLI when attached to a terminal
-    /// and a native dialog when running detached.
+    /// Request approval for a GUI action on the attached terminal; without a
+    /// terminal the action is denied.
     ///
     /// "Always" responses are scoped to `tool_name::action_summary`.
-    pub fn request_gui_approval(
-        &self,
-        request: &ApprovalRequest,
-        timeout_secs: u64,
-    ) -> ApprovalResponse {
+    pub fn request_gui_approval(&self, request: &ApprovalRequest) -> ApprovalResponse {
         let stdin = io::stdin();
         let (decision, channel) = if stdin.is_terminal() {
             (prompt_cli_interactive(request), "cli")
-        } else if let Some(decision) = prompt_native_gui(request, timeout_secs) {
-            (decision, "gui")
         } else {
-            (ApprovalResponse::No, "gui_unavailable")
+            (ApprovalResponse::No, "no_terminal")
         };
 
         let action_summary = request
@@ -376,106 +369,6 @@ fn format_reversibility(level: ReversibilityLevel) -> &'static str {
 fn summarize_current_state(value: &serde_json::Value) -> String {
     let rendered = serde_json::to_string(value).unwrap_or_else(|_| value.to_string());
     truncate_for_summary(&rendered, 240)
-}
-
-fn build_native_gui_message(request: &ApprovalRequest) -> String {
-    let mut parts = vec![format!("Tool: {}", request.tool_name)];
-
-    if let Some(gui) = &request.gui_context {
-        parts.push(format!("Action: {}", gui.action_summary));
-        parts.push(format!(
-            "Reversibility: {}",
-            format_reversibility(gui.reversibility)
-        ));
-        if !gui.expected_outcome.is_empty() {
-            parts.push(format!(
-                "Expected: {}",
-                truncate_for_summary(&gui.expected_outcome.join("; "), 240)
-            ));
-        }
-        if let Some(current_state) = &gui.current_state {
-            let rendered = summarize_current_state(current_state);
-            if !rendered.is_empty() {
-                parts.push(format!("Current state: {rendered}"));
-            }
-        }
-    } else {
-        parts.push(format!("Arguments: {}", summarize_args(&request.arguments)));
-    }
-
-    truncate_for_summary(&parts.join(". "), 900)
-}
-
-fn prompt_native_gui(request: &ApprovalRequest, timeout_secs: u64) -> Option<ApprovalResponse> {
-    #[cfg(target_os = "macos")]
-    {
-        prompt_native_gui_macos(request, timeout_secs)
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (request, timeout_secs);
-        None
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn prompt_native_gui_macos(
-    request: &ApprovalRequest,
-    timeout_secs: u64,
-) -> Option<ApprovalResponse> {
-    let message = escape_applescript_string(&build_native_gui_message(request));
-    let args = vec![
-        "-e".to_string(),
-        format!("set approval_text to \"{message}\""),
-        "-e".to_string(),
-        format!(
-            "set approval_result to display dialog approval_text buttons {{\"Deny\", \"Approve\", \"Always\"}} default button \"Approve\" cancel button \"Deny\" with title \"Gloamy approval\" with icon caution{}",
-            if timeout_secs == 0 {
-                String::new()
-            } else {
-                format!(" giving up after {timeout_secs}")
-            }
-        ),
-        "-e".to_string(),
-        "set button_name to button returned of approval_result".to_string(),
-        "-e".to_string(),
-        "set gave_up to gave up of approval_result".to_string(),
-        "-e".to_string(),
-        "return button_name & \",gave_up:\" & (gave_up as string)".to_string(),
-    ];
-
-    let output = Command::new("osascript").args(&args).output().ok()?;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-
-    if output.status.success() {
-        if stdout.contains("gave_up:true") {
-            return Some(ApprovalResponse::No);
-        }
-        if stdout.starts_with("Always") {
-            return Some(ApprovalResponse::Always);
-        }
-        if stdout.starts_with("Approve") {
-            return Some(ApprovalResponse::Yes);
-        }
-        return Some(ApprovalResponse::No);
-    }
-
-    if stderr.contains("User canceled") || stderr.contains("(-128)") {
-        return Some(ApprovalResponse::No);
-    }
-
-    None
-}
-
-#[cfg(target_os = "macos")]
-fn escape_applescript_string(input: &str) -> String {
-    input
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', " ")
-        .replace('\r', " ")
 }
 
 // ── Tests ────────────────────────────────────────────────────────

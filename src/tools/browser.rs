@@ -1180,7 +1180,7 @@ impl BrowserTool {
             | WaitStrategy::PollUntilVerified { .. }
             | WaitStrategy::DomEvent { .. } => Ok(()),
             WaitStrategy::AccessibilityEvent { .. } => anyhow::bail!(
-                "wait.strategy=accessibility_event is only supported by mac_automation"
+                "wait.strategy=accessibility_event is not supported by the browser tool"
             ),
         }
     }
@@ -1272,9 +1272,7 @@ impl BrowserTool {
             }),
         };
 
-        let decision = self
-            .gui_approval
-            .request_gui_approval(&request, self.gui_verification.approval_timeout_secs);
+        let decision = self.gui_approval.request_gui_approval(&request);
 
         if decision == crate::approval::ApprovalResponse::No {
             return Ok(Some(ToolResult {

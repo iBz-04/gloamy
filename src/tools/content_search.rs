@@ -1,5 +1,5 @@
 use super::traits::{Tool, ToolResult};
-use crate::security::SecurityPolicy;
+use crate::security::{is_rooted_path, SecurityPolicy};
 use async_trait::async_trait;
 use serde_json::json;
 use std::process::Stdio;
@@ -171,7 +171,7 @@ impl Tool for ContentSearchTool {
         }
 
         // --- Path security checks ---
-        if std::path::Path::new(search_path).is_absolute() {
+        if is_rooted_path(std::path::Path::new(search_path)) {
             return Ok(ToolResult {
                 success: false,
                 output: String::new(),
@@ -242,11 +242,22 @@ impl Tool for ContentSearchTool {
             });
         }
 
+        // Search from the workspace with a relative path. On Windows a resolved path has
+        // the `\\?\` form, which grep cannot open, and a drive colon, which would be
+        // mistaken for the `path:line` separator.
+        let workspace_canon =
+            std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.clone());
+        let search_target = match resolved_canon.strip_prefix(&workspace_canon) {
+            Ok(relative) if relative.as_os_str().is_empty() => std::path::PathBuf::from("."),
+            Ok(relative) => relative.to_path_buf(),
+            Err(_) => resolved_canon.clone(),
+        };
+
         // --- Build and execute command ---
         let mut cmd = if self.has_rg {
             build_rg_command(
                 pattern,
-                &resolved_canon,
+                &search_target,
                 output_mode,
                 include,
                 case_sensitive,
@@ -257,7 +268,7 @@ impl Tool for ContentSearchTool {
         } else {
             build_grep_command(
                 pattern,
-                &resolved_canon,
+                &search_target,
                 output_mode,
                 include,
                 case_sensitive,
@@ -266,9 +277,11 @@ impl Tool for ContentSearchTool {
             )
         };
 
+        cmd.current_dir(workspace);
+
         // Security: clear environment, keep only safe variables
         cmd.env_clear();
-        for key in &["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE"] {
+        for key in &["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "SYSTEMROOT"] {
             if let Ok(val) = std::env::var(key) {
                 cmd.env(key, val);
             }
@@ -314,9 +327,6 @@ impl Tool for ContentSearchTool {
         let raw_stdout = String::from_utf8_lossy(&output.stdout);
 
         // --- Parse and format output ---
-        let workspace_canon =
-            std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.clone());
-
         let formatted = if self.has_rg {
             format_rg_output(&raw_stdout, &workspace_canon, output_mode, max_results)
         } else {
@@ -385,13 +395,12 @@ fn build_rg_command(
     }
 
     if let Some(glob) = include {
-        cmd.arg("--glob").arg(glob);
+        cmd.arg(format!("--glob={glob}"));
     }
 
-    // Separator to prevent pattern from being parsed as flag
-    cmd.arg("--");
-    cmd.arg(pattern);
-    cmd.arg(search_path);
+    // Attached to `-e`, so a pattern cannot be read as a flag
+    cmd.arg(format!("-e{pattern}"));
+    cmd.arg("--").arg(search_path);
 
     cmd
 }
@@ -435,12 +444,12 @@ fn build_grep_command(
     }
 
     if let Some(glob) = include {
-        cmd.arg("--include").arg(glob);
+        // One argument: grep builds for Windows expand a separate `*.rs` into file names.
+        cmd.arg(format!("--include={glob}"));
     }
 
-    cmd.arg("--");
-    cmd.arg(pattern);
-    cmd.arg(search_path);
+    cmd.arg(format!("-e{pattern}"));
+    cmd.arg("--").arg(search_path);
 
     cmd
 }
@@ -598,7 +607,10 @@ fn relativize_path(line: &str, workspace_prefix: &str) -> String {
             .unwrap_or(rest);
         return trimmed.to_string();
     }
-    line.to_string()
+    line.strip_prefix("./")
+        .or_else(|| line.strip_prefix(".\\"))
+        .unwrap_or(line)
+        .to_string()
 }
 
 /// Parse content output line and determine whether it is a real match line.
@@ -786,6 +798,26 @@ mod tests {
         assert!(result.success);
         assert!(result.output.contains("hello.rs"));
         assert!(!result.output.contains("readme.txt"));
+    }
+
+    #[tokio::test]
+    async fn content_search_takes_patterns_literally_with_every_backend() {
+        let dir = TempDir::new().unwrap();
+        create_test_files(&dir);
+        std::fs::write(dir.path().join("flags.txt"), "use -v here\n").unwrap();
+        let security = test_security(dir.path().to_path_buf());
+
+        let mut tools = vec![ContentSearchTool::new_with_backend(security.clone(), false)];
+        if which::which("rg").is_ok() {
+            tools.push(ContentSearchTool::new_with_backend(security, true));
+        }
+        for tool in tools {
+            let flag = tool.execute(json!({"pattern": "-v"})).await.unwrap();
+            assert!(flag.output.contains("flags.txt"), "{flag:?}");
+            // Also a valid file name wildcard, which must stay a pattern.
+            let glob = tool.execute(json!({"pattern": "hello*"})).await.unwrap();
+            assert!(glob.output.contains("println"), "{glob:?}");
+        }
     }
 
     #[tokio::test]

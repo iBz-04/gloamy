@@ -796,7 +796,9 @@ fn render_skill_location(skill: &Skill, workspace_dir: &Path, prefer_relative: b
     let location = resolve_skill_location(skill, workspace_dir);
     if prefer_relative {
         if let Ok(relative) = location.strip_prefix(workspace_dir) {
-            return relative.display().to_string();
+            // Forward slashes on every platform, so prompts and shell commands agree.
+            let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
+            return parts.join("/");
         }
     }
     location.display().to_string()
