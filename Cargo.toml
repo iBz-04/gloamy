@@ -1,8 +1,5 @@
 [workspace]
-members = [
-    ".",
-    "crates/robot",
-]
+members = ["."]
 resolver = "2"
 
 [package]

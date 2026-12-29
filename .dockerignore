@@ -4,7 +4,6 @@
 #   firmware/**                     embedded by src/peripherals via include_str!
 #   src/skills/assets/**/SKILL.md   embedded by src/skills via include_str!
 #   benches/**                      Cargo.toml declares [[bench]]; cargo fails if absent
-#   crates/**                       workspace member `gloamy-robot`
 #   .cargo/config.toml              per-target linker/rustflags settings
 #   Cargo.lock                      required by `cargo build --locked`
 #
