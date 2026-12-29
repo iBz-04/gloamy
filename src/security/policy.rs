@@ -1,7 +1,7 @@
 use parking_lot::Mutex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -931,8 +931,23 @@ fn strip_wrapping_quotes(token: &str) -> &str {
     token.trim_matches(|c| c == '"' || c == '\'')
 }
 
+/// Whether `path` names its own root, so joining it to a folder leaves that folder.
+///
+/// On Windows this is wider than `Path::is_absolute`, which is false for `/etc`,
+/// `\Windows` and `C:file`.
+pub(crate) fn is_rooted_path(path: &Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(_) | Component::RootDir)
+    )
+}
+
 fn looks_like_path(candidate: &str) -> bool {
     candidate.starts_with('/')
+        || matches!(
+            Path::new(candidate).components().next(),
+            Some(Component::Prefix(_))
+        )
         || candidate.starts_with("./")
         || candidate.starts_with("../")
         || candidate.starts_with('~')
@@ -1818,7 +1833,7 @@ impl SecurityPolicy {
         // Block path traversal: check for ".." as a path component
         if Path::new(path)
             .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
+            .any(|c| matches!(c, Component::ParentDir))
         {
             return false;
         }
@@ -1839,7 +1854,7 @@ impl SecurityPolicy {
         let expanded_path = expand_user_path(path);
 
         // Block absolute paths when workspace_only is set
-        if self.workspace_only && expanded_path.is_absolute() {
+        if self.workspace_only && is_rooted_path(&expanded_path) {
             return false;
         }
 
@@ -2908,6 +2923,34 @@ mod tests {
         assert_eq!(
             p.forbidden_path_argument("cat /etc/passwd"),
             Some("/etc/passwd".into())
+        );
+    }
+
+    #[test]
+    fn rooted_paths_are_recognised_on_every_platform() {
+        assert!(is_rooted_path(Path::new("/etc/passwd")));
+        assert!(!is_rooted_path(Path::new("src/main.rs")));
+        assert!(!is_rooted_path(Path::new("./src")));
+        assert!(!is_rooted_path(Path::new("")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_outside_the_workspace_are_blocked() {
+        let p = default_policy();
+        for path in [
+            r"C:\Windows",
+            r"C:secret.txt",
+            r"\Windows",
+            r"\\server\share",
+            "/etc",
+        ] {
+            assert!(!p.is_path_allowed(path), "{path} must be blocked");
+        }
+        assert!(p.is_path_allowed(r"src\main.rs"));
+        assert_eq!(
+            p.forbidden_path_argument(r"type C:\Windows\win.ini"),
+            Some(r"C:\Windows\win.ini".into())
         );
     }
 
