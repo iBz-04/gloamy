@@ -650,10 +650,13 @@ mod tests {
 
         let job = add_job(&config, "* * * * *", "echo due").unwrap();
 
-        let due_now = due_jobs(&config, Utc::now()).unwrap();
-        assert!(due_now.is_empty(), "new job should not be due immediately");
+        // Compare with the job's own time, because the clock can pass a full
+        // minute while this test runs.
+        let just_before = job.next_run - ChronoDuration::seconds(1);
+        let due_before = due_jobs(&config, just_before).unwrap();
+        assert!(due_before.is_empty(), "job should not be due early");
 
-        let far_future = Utc::now() + ChronoDuration::days(365);
+        let far_future = job.next_run + ChronoDuration::days(365);
         let due_future = due_jobs(&config, far_future).unwrap();
         assert_eq!(due_future.len(), 1, "job should be due in far future");
 

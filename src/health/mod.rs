@@ -102,6 +102,27 @@ pub fn snapshot_json() -> serde_json::Value {
     })
 }
 
+/// Waits until a component's health passes `ready`, then returns that health.
+/// Tests use this instead of a fixed sleep, which fails on a busy machine.
+#[cfg(test)]
+pub(crate) async fn wait_for(
+    component: &str,
+    ready: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let deadline = Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let health = snapshot_json()["components"][component].clone();
+        if ready(&health) {
+            return health;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{component} never got there: {health}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

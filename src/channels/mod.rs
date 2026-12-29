@@ -5739,7 +5739,7 @@ BTC is currently around $65,000 based on latest tool output."#
         let runtime_ctx = Arc::new(ChannelRuntimeContext {
             channels_by_name: Arc::new(channels_by_name),
             provider: Arc::new(SlowProvider {
-                delay: Duration::from_millis(250),
+                delay: Duration::from_secs(1),
             }),
             default_provider: Arc::new("test-provider".to_string()),
             memory: Arc::new(NoopMemory),
@@ -5799,8 +5799,8 @@ BTC is currently around $65,000 based on latest tool output."#
         let elapsed = started.elapsed();
 
         assert!(
-            elapsed < Duration::from_millis(430),
-            "expected parallel dispatch (<430ms), got {:?}",
+            elapsed < Duration::from_millis(1900),
+            "expected parallel dispatch (<1.9s), got {:?}",
             elapsed
         );
 
@@ -5817,7 +5817,7 @@ BTC is currently around $65,000 based on latest tool output."#
         channels_by_name.insert(channel.name().to_string(), channel);
 
         let provider_impl = Arc::new(DelayedHistoryCaptureProvider {
-            delay: Duration::from_millis(250),
+            delay: Duration::from_millis(1500),
             calls: std::sync::Mutex::new(Vec::new()),
         });
 
@@ -5865,7 +5865,7 @@ BTC is currently around $65,000 based on latest tool output."#
             })
             .await
             .unwrap();
-            tokio::time::sleep(Duration::from_millis(40)).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
             tx.send(traits::ChannelMessage {
                 id: "msg-2".to_string(),
                 sender: "alice".to_string(),
@@ -7217,13 +7217,14 @@ This is an example JSON object for profile settings."#;
         let (tx, rx) = tokio::sync::mpsc::channel::<traits::ChannelMessage>(1);
         let handle = spawn_supervised_listener(channel, tx, 1, 1);
 
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        let component = crate::health::wait_for("channel:test-supervised-fail", |c| {
+            c["restart_count"].as_u64().unwrap_or(0) >= 1 && c["status"] == "error"
+        })
+        .await;
         drop(rx);
         handle.abort();
         let _ = handle.await;
 
-        let snapshot = crate::health::snapshot_json();
-        let component = &snapshot["components"]["channel:test-supervised-fail"];
         assert_eq!(component["status"], "error");
         assert!(component["restart_count"].as_u64().unwrap_or(0) >= 1);
         assert!(component["last_error"]
@@ -7252,28 +7253,16 @@ This is an example JSON object for profile settings."#;
             Duration::from_millis(20),
         );
 
-        tokio::time::sleep(Duration::from_millis(35)).await;
-        let first_last_ok = crate::health::snapshot_json()["components"][&component_name]
-            ["last_ok"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
-        assert!(!first_last_ok.is_empty());
-
-        tokio::time::sleep(Duration::from_millis(70)).await;
-        let second_last_ok = crate::health::snapshot_json()["components"][&component_name]
-            ["last_ok"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
-        let first = chrono::DateTime::parse_from_rfc3339(&first_last_ok)
-            .expect("last_ok should be valid RFC3339");
-        let second = chrono::DateTime::parse_from_rfc3339(&second_last_ok)
-            .expect("last_ok should be valid RFC3339");
-        assert!(second > first, "expected periodic health heartbeat refresh");
+        let last_ok = |c: &serde_json::Value| {
+            chrono::DateTime::parse_from_rfc3339(c["last_ok"].as_str().unwrap_or("")).ok()
+        };
+        let running = crate::health::wait_for(&component_name, |c| last_ok(c).is_some()).await;
+        let first = last_ok(&running);
+        // Returns only once the heartbeat has moved the time forward.
+        crate::health::wait_for(&component_name, |c| last_ok(c) > first).await;
 
         drop(rx);
-        let join = tokio::time::timeout(Duration::from_secs(1), handle).await;
+        let join = tokio::time::timeout(Duration::from_secs(10), handle).await;
         assert!(join.is_ok(), "listener should stop after channel shutdown");
         assert!(calls.load(Ordering::SeqCst) >= 1);
     }
